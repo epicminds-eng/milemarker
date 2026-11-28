@@ -1,26 +1,29 @@
 # Mile Marker — handoff
 
 ## Status
-v7 · Oct 9 · Build 3a = the one commit on 2df6f65 (hash in the session report; `git log -1`), cloud session. Numbers only: whole-trip charging share, finished-trip projection (port #18), fixture pin, footer rule (port #9). index.html 2,852 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`). Seed still sf-move v118 `a0489f4`. Phone import ran Oct 9: sf-move data merged onto the SF trip.
+v8 · Nov 28 · Build v8 = engine commit 1 of 2 on 2ef588a (hash: `git log`), cloud session, BOARD-REVIEWED prompt. Rest days and round-trip auto-arrive; no data, no UI, no CSS. v9 (Carmel seed) is the next commit of the same session. index.html 2,882 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`). Seed still sf-move v118 `a0489f4`.
 
 ## Built (this session)
-- Charging share: a second accumulator sums chMin ONLY on days with both stamps (`chMinD2d`, tripStats :1365 / scopeStats :1392 / chgDay card :1465); the share divides it by the summed door-to-door. "Time at chargers" and avgMin still read the all-days total — "11h 45m · avg 22m" is byte-identical before and after (captured from the unmodified app at step 0, re-read in (o)). On the fixture the tile now reads "9h 19m · 20% charging" (was 126%). A day without both stamps shows no share (Oct 8 board). Verified: `npm test` (o) at 390 and 1194, shots/w390-2d-trip-stats.png and w1194-2d-trip-stats.png looked at.
-- Port #18 (sf-move 4c24b14): spendTotals :1820 reads `done` from the last stop's arrived flag; chEst, foodEst and the tail are 0 when done; `done` and `foodEst` returned; Projection card :1847 carries sf-move's finished copy. Spend hero reads "$1,922 so far · $1,922 projected" (was $1,962). Verified: (q), shots/w390-4-spend-projection.png and w1194-4-spend-projection.png looked at.
-- Fixture pin: two generator runs differed in nine Date.now() leaves (meta.touched, seed ts, the hand row's id and ts). The page clock is pinned (`CLOCK`, generator :27) and the page zone is UTC (:58) — sf-move stamps seeded ts in the device zone, so Auckland used to write a different file. Fixture regenerated (hand row is now `e1790256636339`). Verified: two runs share one sha256 under default TZ and Pacific/Auckland, and it is the committed fixture's.
-- Footer rule (port #9): :616 reads "Mile Marker v7 · build 2026-10-09", no hash. Verified: (s).
-- Ledger rows 9, 11, 18 and the build order; CLAUDE.md footer law. 319 assertions (default TZ and Pacific/Auckland); five mutations all red, restored bit-identical: (i) share without the d2d guard → (o) badge 126% at both widths; (ii) avgMin on the share accumulator → (o) avg badge 3m; (iii) tail unconditional → (q) proj ≠ soFar, hero $1,962; (iv) chEst unconditional → (q) done trip with a live fix estimates $112; (v) hash on the footer → (s).
+- Rule 1, rest-day lookup: stopClosingDay :878 and stopForDay :887 return the stop being slept at when no stop is reached that day. Verified: (t) labels in the Spend day card and both pickers; shots/w390-7-restday-spend.png and w1194-7-restday-spend.png looked at.
+- Rule 2, a rest day drives nothing: isRestDay :895; dayProg :1395 gives 0 planned and 0 so far; dayStats :1351 gives no stamps, no door-to-door, no stints, and is null unless a charge is dated that day. Verified: (t) per-day miles 120 / 0 / 120 sum to 240; shots/w390-7-restday-miles.png and w1194-7-restday-miles.png looked at (Day 2 · Stay, 0, dashes).
+- Rule 3, Now inside a multi-night stay: currentDay :1823 clamps the calendar day to the stay, ahead of the live-fix branch. Verified: (t) Now is Day 2 on day 2 (also with a fix at the stay), Day 3 on day 3, Day 1 on day 1.
+- Rule 4, ordered auto-arrive: onFix :1604 arrives a stop that revisits an earlier one only after the stop before it. Verified: (t) a fix at the start no longer finishes a round trip; a one-way trip still auto-arrives past an un-arrived middle stop.
+- sf-2026 pin: STEP 0 captured sf-2026's stored JSON and the rendered Trip, Stats and Spend text at 390 and 1194 from unmodified v7, twice, identical (sha256 f0d1fc1c…240d). The suite now recaptures it every run and compares (`SF_PIN`, smoke.mjs :152). Unchanged after the edit, default TZ and Pacific/Auckland.
+- 348 assertions pass (default TZ and Pacific/Auckland). Mutations, each restored bit-identical: rule 1 fallback removed, rule 2 check removed, rule 2 always null, rule 3 below the fix branch, rule 3 removed, rule 3 clamp → upper bound, rule 4 guard removed / widened to every stop / start never arrives / revisit never arrives, exact-day match off by one (sf pin), a tilde in the day labels, a console error on the rest-day branch. Every (t) assertion and the pin went red under at least one.
 
 ## Rough
-- The fixture determinism test runs the generator twice (~30 s) and only when /tmp/sf-move/index.html is cloned at a0489f4; otherwise it prints a skip line.
-- "Tolls · parking · misc" still crowds its $17 at 390 (shots/w390-4-spend.png). The "bad" red styling on the share badge is pre-existing.
-- Still true: map uses sf-move's fixed projection; wide layout is Build 1's single column; Gist adapter dormant; this box blocks the Playwright download, so tests fall back to `/opt/pw-browsers/chromium`; nothing run on a real iPhone or iPad. `origin/claude/sf-trip-import-dg11z0` still needs deleting by hand.
+- The board's rule 1 mutation (`<=` to `<`) is an equivalent mutant: the exact-match loop above it already takes equality, so the suite stays green. "Fallback removed" stands in for it.
+- This box's Chromium (158) reports computed justify-content as "flow-end"; four stat-row assertions failed on untouched v7 for that alone. The assertion now accepts both spellings.
+- A rest day's dayProg.done turns true once the stay is arrived and the calendar reaches the day (or a later stop is arrived). That flag rule is this build's choice, not the board's.
+- Past the final stop's day (an endDate longer than the route) every extra day still resolves to the last stop and repeats its leg miles. Not touched: sf-2026 has no such day.
+- The fixture determinism test still skips unless /tmp/sf-move is cloned at a0489f4. Map is sf-move's fixed projection; wide layout is Build 1's single column; Gist adapter dormant; nothing run on a real iPhone or iPad. `origin/claude/sf-trip-import-dg11z0` still needs deleting by hand.
 
 ## Where things live
-- Share accumulators :1362–:1400 and :1463–:1468; spendTotals :1801–:1826; Projection copy :1847; footer :616. Time zones :1040–:1086; seed :2230–:2500; dismissal :2650–:2690.
-- Ledger: docs/milemarker-ports-from-sf-move.md (18 rows). Tests: `npm test` (a–s), `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test` for shots/. Fixture: `git clone https://github.com/epicminds-eng/sf-move /tmp/sf-move && git -C /tmp/sf-move checkout a0489f4`, then `node tests/make-sf-move-fixture.mjs` (FIXTURE_OUT overrides the path).
+- Day ↔ stop: :874–:900. Day figures: :1351–:1405. currentDay :1823. onFix :1604. Footer :616. Seed :2260–:2530.
+- Tests: `npm test` (a–t + sf pin), `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. REST fixture smoke.mjs :128; (t) :1329. In this cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`.
+- Ledger: docs/milemarker-ports-from-sf-move.md (18 rows).
 
 ## Next
-- ON HOLD since Oct 9 by Chad's choice. Do not start or offer the next build until he reopens it.
-- 3b board ask: Chad does not want to see the Sync and App data cards on the Trips screen. Proposal: one closed "Settings" row at the bottom of Trips holding both, with Import and Export still reachable.
-- 3b board ask: no manual import steps for Chad. Phone-only data gets baked in by the build from an export he sends.
-- Bottom-row navigation screenshot goes to the board, then /board 3b: five-segment control (dumb: text only, not sticky, no thumb, grid like .statrow), port #11 with todayFigures and the strip, header version stamp under the Trips h1, sub-tab persisted in its own localStorage key. 3c = map. Oct 9 board: D1 no (no owning stop; map nodes in 3c), D2 no (Places with its layer in 3c), D3 resolved by the split.
+- Commit 2 of this session: v9, IMPORT_CARMEL seed + adoption, then one PR to main.
+- After v9 the hold returns: do not start or offer the next build until Chad reopens it.
+- 3b board asks (unchanged): Sync and App data cards behind one closed "Settings" row on Trips; no manual import steps; five-segment bottom-row control, port #11, header version stamp, sub-tab persisted. 3c = map auto-fit. Later privacy build: the street address, Expedia number and Mom's coordinates in IMPORT_SF.

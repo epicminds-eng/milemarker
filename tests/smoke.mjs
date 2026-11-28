@@ -123,6 +123,61 @@ const seed = () => ({
   meta: { touched: {}, stamped: true }
 });
 
+/* A round trip with a two-night stay: Start → Stay (nights 2) → Back, 120-mile legs, the way home
+   ending on the start's own coordinates. OFF is [0,0,2]: Day 2 reaches no stop — a rest day. */
+const REST = {
+  id: "t-rest", name: "Rest Run", status: "planning", departDate: "2026-11-28", endDate: "2026-11-30",
+  vehicle: { id: "v-my", type: "ev", name: "Model Y", kwhPerMi: 0.27, epaWhMi: 270 },
+  types: [],
+  stops: [
+    { id: "r-home", name: "Start Town", short: "Start", lat: 37.77, lng: -122.42, mi: 0, miSrc: "manual" },
+    { id: "r-stay", name: "Stay Town", short: "Stay", lat: 36.54, lng: -121.91, mi: 120, miSrc: "manual",
+      overnight: true, nights: 2, hotel: "Test Inn" },
+    { id: "r-back", name: "Start Town", short: "Back", lat: 37.77, lng: -122.42, mi: 120, miSrc: "manual" }
+  ],
+  waypts: [], charges: [], expenses: [],
+  spend: { entries: [], dismissed: {} },
+  pack: { items: [], packed: {}, beforeLeave: [], collapsed: {}, blSeeded: true },
+  log: { arrived: {}, arrivedAt: {}, rolled: {} },
+  ui: {}, stats: {}
+};
+
+/* sf-2026 pin. The finished SF trip is the app's reference data: an engine or seed change that is not
+   ABOUT sf-2026 must leave it exactly as it was. captureSf opens a true fresh install at 390 and 1194
+   with the page clock pinned and the page zone UTC, and collects the stored trip JSON plus the rendered
+   text of Trip, Stats and Spend. SF_PIN is the sha256 of that capture taken from the unmodified v7 app
+   (2ef588a) before Build v8 touched anything. Re-pin only in a build that MEANS to change what sf-2026
+   stores or shows, and say so in HANDOFF. */
+const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
+const SF_PIN = "f0d1fc1c72624fd1bb66da35fd13248f4f69fa4d4b68a4e07bebd17758bf240d";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "ab0ef57dc909", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "7902894c0ae6", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
+const sha256 = v => createHash("sha256").update(v).digest("hex");
+const captureSf = async browser => {
+  const out = {};
+  for (const w of [390, 1194]) {
+    const c = await browser.newContext({ viewport: { width: w, height: w === 390 ? 844 : 834 }, userAgent: IPHONE_UA,
+      deviceScaleFactor: 2, isMobile: true, hasTouch: true, timezoneId: "UTC" });
+    const p = await c.newPage();
+    await p.clock.setFixedTime(SF_PIN_CLOCK);
+    await p.goto(APP);
+    await p.evaluate(() => localStorage.clear());
+    await p.reload();
+    await p.waitForSelector("#page-trip.active");
+    await p.waitForTimeout(500);
+    const active = await p.evaluate(() => localStorage.getItem("mileMarkerActive"));
+    const trip = await p.evaluate(() => document.getElementById("page-trip").innerText);
+    const stats = await p.evaluate(() => document.getElementById("tripStats").innerText);
+    await p.locator("#nav-spend").click();
+    await p.waitForSelector("#page-spend.active");
+    await p.waitForTimeout(300);
+    const spend = await p.evaluate(() => document.getElementById("page-spend").innerText);
+    const json = await p.evaluate(() => JSON.stringify(state.trips["sf-2026"]));
+    out["w" + w] = { active, trip, stats, spend, json };
+    await c.close();
+  }
+  return JSON.stringify(out);
+};
+
 const gitState = () => {
   try {
     return execFileSync("git", ["status", "--porcelain"], { cwd: ROOT, encoding: "utf8" })
@@ -776,7 +831,8 @@ const run = async () => {
       ok(`${label} · ${r.id}: ${r.widths.length} equal columns (spread ${spread.toFixed(2)}px)`, spread <= 1);
       eq(`${label} · ${r.id}: nothing overflows its cell`, r.clipped, 0);
       ok(`${label} · ${r.id}: no ellipsis`, !/…/.test(r.text), r.text);
-      ok(`${label} · ${r.id}: cells sit on the bottom`, r.cs.every(v => v === "flex-end"), r.cs.join(","));
+      /* Chromium 158 reports a flex container's computed justify-content as "flow-end" where older builds said "flex-end" — same layout, new spelling */
+      ok(`${label} · ${r.id}: cells sit on the bottom`, r.cs.every(v => v === "flex-end" || v === "flow-end"), r.cs.join(","));
       const cents = (r.text.match(/\$[\d,]+\.\d+/g) || []);
       eq(`${label} · ${r.id}: every $ figure is whole dollars`, cents.join(" "), "");
     });
@@ -1270,10 +1326,141 @@ const run = async () => {
   await shot(page, "w390-6-projection.png");
   ok("no console errors on the projection", errors.length === 0, errors.join(" | "));
 
+  /* ---- (t) rest days and round trips (Build v8) ----
+     Four engine rules, each with its own assertions: (1) a day that reaches no stop belongs to the stop
+     being slept at; (2) that day drives nothing; (3) inside a multi-night stay the calendar names the
+     day; (4) a stop that revisits an earlier one auto-arrives only in its turn. */
+  console.log("\n(t) rest days and round trips");
+  errors.length = 0;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(({ rest, fx }) => {
+    localStorage.clear();
+    localStorage.setItem("mileMarker_v1", JSON.stringify({ trips: { "t-rest": rest, "t-fixture": fx }, meta: { touched: {}, stamped: true, sfSeededV1: true } }));
+    localStorage.setItem("mileMarkerActive", "t-rest");
+  }, { rest: REST, fx: FIXTURE });
+  await page.reload();
+  await page.waitForSelector("#page-trip.active");
+  /* run fn in the page with the clock at noon on trip day n; Date is stubbed for the call and put back */
+  const onDay = (n, fn) => page.evaluate(({ n, src }) => {
+    const RealDate = Date, FIXED = addDays(departDate(), n - 1).getTime() + 12 * 3600000;
+    window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(FIXED); } static now() { return FIXED; } };
+    try { return (0, eval)("(" + src + ")")(); } finally { window.Date = RealDate; }
+  }, { n, src: fn.toString() });
+
+  /* rules 1 and 2: nothing stamped, clock on day 1 */
+  const rdy = await onDay(1, () => {
+    renderAll();
+    const opts = n => [...document.querySelectorAll('#tripStats select[data-sel="' + n + '"] option')].map(o => o.textContent);
+    return { off: RT.OFF.join(","), days: RT.DAYS, total: RT.TOTAL,
+      closing: [1, 2, 3].map(d => stopClosingDay(T(), d).id).join(","),
+      forDay: [1, 2, 3].map(d => stopForDay(d).id).join(","),
+      rest: [0, 1, 2, 3, 4].map(d => isRestDay(d)).join(","),
+      mi: [1, 2, 3].map(d => dayProg(d).mi), so: [1, 2, 3].map(d => dayProg(d).so),
+      scope: opts("scope"), chg: opts("chgDay"),
+      spend2: document.querySelector('#spendDays .spday[data-day="2"] .dayh small').textContent,
+      mpd: [...document.querySelectorAll("#tripStats .hb .row")].map(r => r.querySelector("small").textContent + " = " + r.querySelector(".v").textContent) };
+  });
+  eq("OFF is 0,0,2 over 3 days, and only Day 2 is a rest day", rdy.off + " / " + rdy.days + " / " + rdy.rest, "0,0,2 / 3 / false,false,true,false,false");
+  eq("stopClosingDay: Day 2 closes at the stay", rdy.closing, "r-stay,r-stay,r-back");
+  eq("stopForDay: Day 2 is the stay", rdy.forDay, "r-stay,r-stay,r-back");
+  ok("the Spend day card labels Day 2 with the stay", / · Stay$/.test(rdy.spend2), rdy.spend2);
+  eq("the scope picker labels Day 2 with the stay", rdy.scope[2], "Day 2 · Stay");
+  eq("the charger-day picker labels Day 2 with the stay", rdy.chg[2], "Day 2 · Stay");
+  eq("planned miles per day are 120, 0, 120", rdy.mi.join(","), "120,0,120");
+  eq("…and sum to the trip total", rdy.mi.reduce((a, b) => a + b, 0), rdy.total);
+  eq("Miles per day shows the rest day at 0 under the stay", rdy.mpd.join(" | "), "Day 1 · Stay = 120 | Day 2 · Stay = 0 | Day 3 · Back = 120");
+
+  /* rule 3: the stay is arrived (stamped on day 1) */
+  await page.evaluate(() => { const t = T(); t.log.arrived["r-stay"] = true; t.log.arrivedAt["r-stay"] = "2026-11-28T15:10"; t.log.rolled["r-stay"] = "2026-11-28T12:30"; });
+  const rd1 = await onDay(1, () => { tripPos = null; const ts = tripStats();
+    return { now: currentDay(), elapsed: ts.elapsed, days: ts.days.map(r => r.d).join(","), rd2: dayStats(2) === null, d1miles: dayStats(1).miles,
+      done2: dayProg(2).done, so: [1, 2, 3].map(d => dayProg(d).so).join(",") }; });
+  eq("stay arrived, clock on day 1: Now is Day 1", rd1.now, 1);
+  eq("…Stats counts one elapsed day, not the rest day ahead", rd1.elapsed + " (" + rd1.days + ")", "1 (1)");
+  ok("…Day 2 has no day stats and is not behind you yet", rd1.rd2 && rd1.done2 === false, JSON.stringify(rd1));
+  eq("…the 120 miles driven sit on Day 1 only", rd1.so + " / " + rd1.d1miles, "120,0,0 / 120");
+  const rd2 = await onDay(2, () => {
+    tripPos = null; const a = currentDay();
+    renderSpend();
+    const badge = document.querySelector("#spendDays .spday .now"), nowCard = badge ? badge.closest(".spday").getAttribute("data-day") : "none";
+    tripPos = { lat: 36.54, lng: -121.91 }; const b = currentDay(); tripPos = null;
+    return { a, b, nowCard, done2: dayProg(2).done, tripStat: (renderAll(), document.getElementById("tripStat").textContent) };
+  });
+  eq("stay arrived, clock on day 2: Now is Day 2", rd2.a, 2);
+  eq("…the Spend Now badge sits on the Day 2 card", rd2.nowCard, "2");
+  eq("…and it is still Day 2 with a live fix at the stay", rd2.b, 2);
+  ok("…the rest day counts as reached", rd2.done2 === true, JSON.stringify(rd2));
+  const rd3 = await onDay(3, () => { tripPos = null; return currentDay(); });
+  eq("clock on day 3, Track off: Now is Day 3", rd3, 3);
+  /* a charge dated on the rest day counts, with no stint and no stamps */
+  const restChg = await onDay(1, () => {
+    const t = T();
+    t.charges.push({ id: "c-rest", name: "Stay charger", addr: "Stay Town", lat: 36.6, lng: -121.9, date: "2026-11-29", time: "10:00", kwh: 20, rate: 0.4, cost: 8, min: 15 });
+    const r = dayStats(2), ts = tripStats();
+    const out = { has: !!r, n: r ? r.ch.length : 0, kwh: r ? r.kwh : null, longest: r ? r.longest : "none", miles: r ? r.miles : null,
+      d2d: r ? r.d2d : "none", rolled: r ? r.rolled : "none", arrived: r ? r.arrived : "none", tripKwh: ts.kwh, days: ts.days.map(x => x.d).join(","),
+      milesD2d: ts.d2dMph };
+    t.charges.pop();
+    return out;
+  });
+  ok("a charge dated on the rest day counts toward that day and the trip", restChg.has && restChg.n === 1 && restChg.kwh === 20 && restChg.tripKwh === 20 && restChg.days === "1,2", JSON.stringify(restChg));
+  ok("…with no longest stint, no miles, no stamps and no door-to-door", restChg.longest === null && restChg.miles === 0 && restChg.d2d === null && restChg.rolled === null && restChg.arrived === null, JSON.stringify(restChg));
+
+  /* rule 4: a fix at the start must not finish a round trip */
+  const rtp = await page.evaluate(() => {
+    const t = T(); t.log.arrived = {}; t.log.arrivedAt = {}; t.log.rolled = {}; t.status = "planning";
+    onFix({ coords: { latitude: 37.77, longitude: -122.42 } });
+    const a = { home: !!t.log.arrived["r-home"], back: !!t.log.arrived["r-back"], status: tripStatus(t) };
+    t.log.arrived["r-stay"] = true;
+    onFix({ coords: { latitude: 37.77, longitude: -122.42 } });
+    const b = { back: !!t.log.arrived["r-back"], status: tripStatus(t) };
+    tripPos = null; updateTripMap();
+    return { a, b };
+  });
+  ok("a fix at the start arrives the start, as before", rtp.a.home, JSON.stringify(rtp.a));
+  ok("…but not the final stop that shares its coordinates", rtp.a.back === false, JSON.stringify(rtp.a));
+  ok("…so the trip is not Done before it has left", rtp.a.status !== "done", rtp.a.status);
+  ok("once the stay is arrived, a fix at the start arrives the final stop and the trip is Done", rtp.b.back === true && rtp.b.status === "done", JSON.stringify(rtp.b));
+  /* a one-way trip is untouched: a later stop still auto-arrives past an un-arrived middle stop */
+  const oneWay = await page.evaluate(() => {
+    openTrip("t-fixture");
+    const t = T(); t.log.arrived = {}; t.log.arrivedAt = {}; buildRoute();
+    onFix({ coords: { latitude: 39.0997, longitude: -94.5786 } });
+    const out = { stl: !!t.log.arrived["s-stl"], kc: !!t.log.arrived["s-kc"] };
+    tripPos = null; updateTripMap();
+    return out;
+  });
+  ok("one-way trip: a fix at a later stop auto-arrives it past an un-arrived middle stop", oneWay.stl === false && oneWay.kc === true, JSON.stringify(oneWay));
+  /* shots: the rest day at both widths, clock on day 2 with the stay arrived */
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => { openTrip("t-rest"); const t = T(); t.log.arrived = { "r-home": true, "r-stay": true }; t.log.arrivedAt = { "r-stay": "2026-11-28T15:10" }; t.log.rolled = { "r-stay": "2026-11-28T12:30" }; t.status = "live"; });
+    await onDay(2, () => { renderAll(); document.querySelector("#tripStats .hb").closest(".card").scrollIntoView({ block: "start" }); });
+    await page.waitForTimeout(350);
+    await shot(page, `w${w}-7-restday-miles.png`);
+    await noTilde(`${w} rest-day Trip`);
+    await onDay(2, () => { document.getElementById("nav-spend").click(); document.querySelector('#spendDays .spday[data-day="2"]').scrollIntoView({ block: "start" }); });
+    await page.waitForTimeout(350);
+    await shot(page, `w${w}-7-restday-spend.png`);
+    await noTilde(`${w} rest-day Spend`);
+    await page.evaluate(() => document.getElementById("nav-trip").click());
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  ok("no console errors on rest days and round trips", errors.length === 0, errors.join(" | "));
+
+  /* ---- sf-2026 is exactly what it was before Build v8 ---- */
+  console.log("\nsf-2026 pin");
+  const sfCap = await captureSf(browser);
+  const sfParts = {};
+  Object.entries(JSON.parse(sfCap)).forEach(([w, o]) => Object.entries(o).forEach(([k, v]) => { sfParts[w + "." + k] = sha256(String(v)).slice(0, 12); }));
+  const sfDiff = Object.keys(SF_PIN_PARTS).filter(k => SF_PIN_PARTS[k] !== sfParts[k]);
+  ok("sf-2026: stored trip JSON and rendered Trip, Stats and Spend at 390 and 1194 equal the pinned capture",
+    sha256(sfCap) === SF_PIN, "changed: " + (sfDiff.join(", ") || "none of the parts — the capture shape itself"));
+
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v7 · build 2026-10-09");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v8 · build 2026-11-28");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

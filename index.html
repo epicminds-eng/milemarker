@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v7 · build 2026-10-09</div>
+  <div class="appver" id="appVer">Mile Marker v8 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -881,12 +881,21 @@
     var off=[],i;
     for(i=0;i<st.length;i++)off.push(i===0?0:off[i-1]+(i===1?0:nightsOf(st[i-1])));
     for(i=1;i<st.length;i++)if(off[i]===d-1)return st[i];
+    for(i=st.length-1;i>=1;i--)if(off[i]<=d-1)return st[i];   /* a rest day closes nowhere new: it belongs to the stop being slept at */
     return st[st.length-1];
   }
   function stopForDay(d){
     if(d<=0||!RT.stops.length)return null;
     for(var i=1;i<RT.stops.length;i++)if(RT.OFF[i]===d-1)return RT.stops[i];
+    for(i=RT.stops.length-1;i>=1;i--)if(RT.OFF[i]<=d-1)return RT.stops[i];   /* rest day → the stay */
     return RT.stops[RT.stops.length-1];
+  }
+  /* A rest day: no stop is reached on it and the trip is not over yet — the second night of a
+     two-night stay. Nothing is driven, so it carries no leg miles and no rolled/arrived stamps. */
+  function isRestDay(d){
+    var n=RT.stops.length;if(d<=0||n<2||d-1>=RT.OFF[n-1])return false;
+    for(var i=1;i<n;i++)if(RT.OFF[i]===d-1)return false;
+    return true;
   }
   /* stamp a row's stop from its day, keeping whatever it arrived with as srcStopId for reference */
   function stampStopFromDay(t,row,incomingStopId){
@@ -1347,8 +1356,12 @@
     var rTz=rolledTz(st,t),aTz=stopTz(st,t);
     var rolledT=rolledS?zonedToEpoch(rolledS,rTz):null,arrivedT=arrivedS?zonedToEpoch(arrivedS,aTz):null;
     var ch=chargesOf().filter(function(c){return !c.planned&&c.date&&dayForDate(parseYMD(c.date))===d;}).sort(function(a,b){return chgTs(a)-chgTs(b);});
-    if(!rolled&&!arrived&&!ch.length&&!t.log.arrived[st.id])return null;
     var kwh=0,cost=0,min=0;ch.forEach(function(c){kwh+=c.kwh||0;cost+=c.cost||0;min+=c.min||0;});
+    if(isRestDay(d)){   /* the stay's stamps and leg belong to the day it was reached; only that day's charges count here */
+      if(!ch.length)return null;
+      return{d:d,stop:st,rolled:null,arrived:null,rolledT:null,arrivedT:null,rolledTz:aTz,tz:aTz,miles:0,ch:ch,kwh:kwh,cost:cost,chMin:min,d2d:null,drive:null,mph:null,longest:null,whmi:null};
+    }
+    if(!rolled&&!arrived&&!ch.length&&!t.log.arrived[st.id])return null;
     var miles=+st.mi||0,d2d=(rolledT!==null&&arrivedT!==null&&arrivedT>rolledT)?(arrivedT-rolledT)/60000:null;
     var drive=d2d!==null?d2d-min:null,mph=(drive!==null&&drive>0)?miles/(drive/60):null;
     var prev=RT.CUM[k-1]||0,stints=[];
@@ -1382,6 +1395,12 @@
   function dayProg(d){   /* planned miles, miles so far and flags for one day */
     var t=T(),st=stopForDay(d);
     if(!st)return{st:null,k:-1,mi:0,so:0,done:false,started:false};
+    if(isRestDay(d)){   /* nothing to drive; it is behind you once the stay is arrived and the calendar has reached it (or the trip moved on) */
+      var kr=RT.stops.indexOf(st),on=false;
+      RT.stops.forEach(function(x,i){if(i>kr&&t.log.arrived[x.id])on=true;});
+      var past=!!t.log.arrived[st.id]&&(on||todayDay()>=d);
+      return{st:st,k:kr,mi:0,so:0,done:past,started:past};
+    }
     var k=RT.stops.indexOf(st),pr=tripProgress(),mi=+st.mi||0,so=Math.max(0,Math.min(mi,pr.miles-(RT.CUM[k-1]||0))),done=!!t.log.arrived[st.id];
     return{st:st,k:k,mi:mi,so:done?mi:so,done:done,started:done||so>0||!!t.log.rolled[st.id]};
   }
@@ -1586,7 +1605,13 @@
     var t=T();if(!t)return;
     tripPos={lat:p.coords.latitude,lng:p.coords.longitude};
     var changed=false;
-    RT.stops.forEach(function(s){if(!t.log.arrived[s.id]&&hav(tripPos,{lat:+s.lat,lng:+s.lng})<5){t.log.arrived[s.id]=true;changed=true;}});
+    RT.stops.forEach(function(s,i){
+      if(t.log.arrived[s.id]||hav(tripPos,{lat:+s.lat,lng:+s.lng})>=5)return;
+      /* a stop that revisits an earlier one (a round trip's way home) waits its turn — else the first fix at the start finishes the trip */
+      var revisit=false;for(var j=0;j<i;j++)if(hav({lat:+RT.stops[j].lat,lng:+RT.stops[j].lng},{lat:+s.lat,lng:+s.lng})<5)revisit=true;
+      if(revisit&&!t.log.arrived[RT.stops[i-1].id])return;
+      t.log.arrived[s.id]=true;changed=true;
+    });
     if(changed){save(state);refreshStatus();renderTripStops();}
     var now=new Date();
     setTrackStatus("Live — "+((now.getHours()+11)%12+1)+":"+("0"+now.getMinutes()).slice(-2)+(now.getHours()<12?" am":" pm"));
@@ -1797,8 +1822,13 @@
   function whPerMi(){var v=vehicleOf(T());return (+v.epaWhMi||270)/1000;}   /* kWh per mile, from the trip's vehicle */
   function currentDay(){   /* live tracking → the leg being driven; else furthest Arrived stop; else the calendar */
     var t=T();if(!t)return 0;
-    if(tripPos){var l=locate(tripPos);if(l&&RT.stops[l.leg+1])return RT.OFF[l.leg+1]+1;}
     var last=0;RT.stops.forEach(function(s,i){if(t.log.arrived[s.id])last=i;});
+    /* inside a multi-night stay only the calendar can name the day: a fix sits on a leg and an arrival on its first night */
+    if(last>0&&nightsOf(RT.stops[last])>1){
+      var lo=RT.OFF[last]+1,hi=last+1<RT.stops.length?RT.OFF[last+1]+1:RT.OFF[last]+nightsOf(RT.stops[last]);
+      return Math.max(lo,Math.min(hi,todayDay()));
+    }
+    if(tripPos){var l=locate(tripPos);if(l&&RT.stops[l.leg+1])return RT.OFF[l.leg+1]+1;}
     if(last>0)return RT.OFF[last]+1;
     return todayDay();
   }
