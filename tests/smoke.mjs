@@ -1731,6 +1731,130 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel road line", errors.length === 0, errors.join(" | "));
 
+  /* ---- (x) the trip map opens fitted to the route (v12) ----
+     HOME is a scale + translate on the zoom layer: every stop and route point inside the visible box
+     with room for pins and labels. Reset returns to it. proj(), the route model and the stored trip
+     are not involved. */
+  console.log("\n(x) trip map opens fitted to the route");
+  errors.length = 0;
+  await bootWith(null, null);
+  /* the visible box in map units, and how the route sits in it */
+  const mapView = () => page.evaluate(() => {
+    const b = vb(), v = { x: (b.x - Z.tx) / Z.s, y: (b.y - Z.ty) / Z.s, w: b.w / Z.s, h: b.h / Z.s };
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    RT.PTS.forEach(p => { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
+    const inBox = p => p.x >= v.x && p.x <= v.x + v.w && p.y >= v.y && p.y <= v.y + v.h;
+    const stopPts = RT.stops.map((st, k) => RT.PTS[RT.STOPW[k]]);
+    const base = document.querySelector("#routeG .rt-base"), abbr = document.querySelector("#mapAbbr text");
+    return { z: [Z.s, Z.tx, Z.ty].map(n => +n.toFixed(2)).join(" "), s: Z.s, home: atHome(), pts: RT.PTS.length,
+      allIn: RT.PTS.every(inBox), stopsIn: stopPts.every(inBox),
+      margin: Math.min(...stopPts.map(p => Math.min(p.x - v.x, v.x + v.w - p.x, p.y - v.y, v.y + v.h - p.y) * Z.s)),
+      span: Math.max(x1 - x0, y1 - y0) * Z.s / Math.min(b.w, b.h),
+      off: Math.max(Math.abs(v.x + v.w / 2 - (x0 + x1) / 2), Math.abs(v.y + v.h / 2 - (y0 + y1) / 2)) * Z.s,
+      reset: document.getElementById("mapReset").classList.contains("show"), zoomedCls: document.getElementById("tripSvg").classList.contains("zoomed"),
+      lineOnScreen: base ? +(parseFloat(getComputedStyle(base).strokeWidth) * Z.s).toFixed(2) : null,
+      abbr: abbr.getAttribute("transform").replace(/.*scale\(([^)]+)\).*/, "$1") + " vs " + (1 / Z.s).toFixed(4) };
+  });
+  const openFits = {};
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => { openTrip("sf-2026"); document.getElementById("scroll").scrollTop = 0; });
+    await page.waitForTimeout(500);
+    const sv = await mapView();
+    ok(`${w} sf-2026: opens with every stop and route point in view`, sv.allIn && sv.stopsIn && sv.home, JSON.stringify(sv));
+    ok(`${w} sf-2026: fitted to its cross-country route — it spans the map's shorter side, zoom ${sv.s.toFixed(3)}`, sv.span > 0.9 && sv.s >= 1 && sv.s < 1.2, JSON.stringify(sv));
+    ok(`${w} sf-2026: no Reset button on the opening view`, sv.reset === false && sv.zoomedCls === false);
+    await shot(page, `w${w}-11-map-sf.png`);
+    await page.evaluate(() => { openTrip("carmel-2026"); document.getElementById("scroll").scrollTop = 0; });
+    await page.waitForTimeout(500);
+    const cv = await mapView();
+    openFits[w] = cv;
+    ok(`${w} Carmel: the opening view contains every stop and all ${cv.pts} route points`, cv.allIn && cv.stopsIn && cv.pts > 40, JSON.stringify(cv));
+    ok(`${w} Carmel: the route spans most of the map's shorter side (${Math.round(cv.span * 100)}%)`, cv.span > 0.6 && cv.span <= 1, JSON.stringify(cv));
+    ok(`${w} Carmel: every pin keeps room for its label (${cv.margin.toFixed(1)} map units from the edge)`, cv.margin >= 20, JSON.stringify(cv));
+    ok(`${w} Carmel: the box of stops AND route points is centred in the view`, cv.off < 1, "off centre by " + cv.off.toFixed(2));
+    ok(`${w} Carmel: opens zoomed well past the whole-US view, with no Reset button`, cv.s > 8 && cv.home && cv.reset === false && cv.zoomedCls === false, JSON.stringify(cv));
+    eq(`${w} Carmel: the road line keeps its 2.6 weight on screen and the state labels their size`, cv.lineOnScreen + " / " + cv.abbr, "2.6 / " + (1 / cv.s).toFixed(4) + " vs " + (1 / cv.s).toFixed(4));
+    await shot(page, `w${w}-11-map-carmel.png`);
+    await noTilde(`${w} Carmel fitted map`);
+    /* a live fix at Gilroy: the position dot and the driven line keep their size at the fitted zoom */
+    const live = await page.evaluate(() => {
+      tripPos = { lat: 37.0237, lng: -121.5631 }; updateTripMap();
+      const dot = document.querySelector("#posG .dot"), done = document.querySelector("#routeG .rt-done"), b = vb();
+      const m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(document.getElementById("posG").style.transform), v = { x: (b.x - Z.tx) / Z.s, y: (b.y - Z.ty) / Z.s, w: b.w / Z.s, h: b.h / Z.s };
+      return { dotScale: dot.getAttribute("transform"), want: "scale(" + (1 / Z.s).toFixed(4) + ")", op: document.getElementById("posG").getAttribute("opacity"),
+        inView: !!m && +m[1] > v.x && +m[1] < v.x + v.w && +m[2] > v.y && +m[2] < v.y + v.h,
+        doneOnScreen: +(parseFloat(getComputedStyle(done).strokeWidth) * Z.s).toFixed(2) };
+    });
+    eq(`${w} Carmel: the live dot is in view at its normal size and the driven line keeps its 2.8 weight`, [live.dotScale, live.op, live.inView, live.doneOnScreen].join(" "), [live.want, "1", true, 2.8].join(" "));
+    await page.waitForTimeout(250);
+    await shot(page, `w${w}-11-map-carmel-live.png`);
+    await page.evaluate(() => { tripPos = null; updateTripMap(); });
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => { openTrip("carmel-2026"); document.getElementById("scroll").scrollTop = 0; });
+  await page.waitForTimeout(400);
+  const homeZ = (await mapView()).z;
+  /* one finger on the opening view scrolls the page, it does not pan the map */
+  const drag = dx => page.evaluate(dx => {
+    const svg = document.getElementById("tripSvg"), r = svg.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const ev = (type, px, id) => svg.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", clientX: px, clientY: y, bubbles: true, isPrimary: true }));
+    const tx0 = Z.tx;
+    ev("pointerdown", x, 1); ev("pointermove", x + dx / 2, 1); ev("pointermove", x + dx, 1);
+    const moved = +(Z.tx - tx0).toFixed(2), unitsPerPx = vb().w / r.width;
+    ev("pointerup", x + dx, 1); stopAnim();
+    return { moved, want: +(dx * unitsPerPx).toFixed(2) };
+  }, dx);
+  let dr = await drag(40);
+  eq("one finger on the opening view does not pan the map", dr.moved + " " + (await mapView()).z, "0 " + homeZ);
+  /* pinch out from the middle: zooms about the fingers, and now the view is away from home */
+  const pinched = await page.evaluate(() => {
+    const svg = document.getElementById("tripSvg"), r = svg.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const ev = (type, px, id) => svg.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", clientX: px, clientY: y, bubbles: true }));
+    const s0 = Z.s;
+    ev("pointerdown", x - 20, 1); ev("pointerdown", x + 20, 2); ev("pointermove", x - 40, 1); ev("pointermove", x + 40, 2);
+    const ratio = +(Z.s / s0).toFixed(2);
+    ev("pointerup", x - 40, 1); ev("pointerup", x + 40, 2); stopAnim();
+    return { ratio, max: +(ZMAX / s0).toFixed(1) };
+  });
+  let pv = await mapView();
+  eq("a pinch doubles the zoom about the fingers, within five times the opening view", pinched.ratio + " of " + pinched.max, "2 of 5");
+  ok("…and away from the opening view the Reset button shows", pv.reset && pv.zoomedCls && !pv.home, JSON.stringify(pv));
+  dr = await drag(40);
+  eq("…where one finger pans the map by the distance dragged", dr.moved, dr.want);
+  /* Reset after a pan returns to the same fitted view */
+  await page.locator("#mapReset").click();
+  await page.waitForFunction(() => !Z.anim && !Z.raf, null, { timeout: 5000 });   /* the spring settles to the exact target; a fixed wait can read it a hair early */
+  pv = await mapView();
+  eq("Reset after a pinch and a pan returns to the opening view", pv.z + " " + pv.home + " " + pv.reset, homeZ + " true false");
+  /* zooming OUT to the whole map is also away from home, and Reset comes back from there too */
+  await page.evaluate(() => { stopAnim(); Z.s = 1; Z.tx = 0; Z.ty = 0; applyZoom(); });
+  pv = await mapView();
+  ok("zoomed out to the whole US: Reset shows", pv.reset && !pv.home, JSON.stringify(pv));
+  await page.evaluate(() => resetMapZoom(false));
+  eq("…and Reset returns to the fitted view, not the whole-US view", (await mapView()).z, homeZ);
+  /* a re-render keeps a zoom the user made; on the opening view it stays there */
+  await page.evaluate(() => { Z.s = HOME.s * 2; const t = clampZ(Z.s, Z.tx, Z.ty); Z.tx = t.tx; Z.ty = t.ty; applyZoom(); });
+  const userZ = (await mapView()).z;
+  await page.evaluate(() => renderAll());
+  eq("a re-render does not undo the user's zoom", (await mapView()).z, userZ);
+  /* a different trip opens on its own fit, even from a zoomed view */
+  await page.evaluate(() => openTrip("sf-2026"));
+  await page.waitForTimeout(300);
+  pv = await mapView();
+  ok("opening another trip from a zoomed view fits that trip", pv.home && pv.allIn && pv.s < 1.2, JSON.stringify(pv));
+  /* fewer than two stops: today's whole-map view */
+  const few = await page.evaluate(() => {
+    const mk = (id, stops) => { state.trips[id] = normalizeTrip({ id, name: id, status: "planning", departDate: "2026-12-05", endDate: "", stops }); };
+    mk("t-none", []); mk("t-one", [{ id: "only", name: "Carmel, CA", short: "Carmel", lat: 36.54, lng: -121.91, mi: 0 }]);
+    const out = [];
+    for (const id of ["t-none", "t-one"]) { openTrip(id); out.push([Z.s, Z.tx, Z.ty].join(",") + " " + atHome() + " " + document.getElementById("mapReset").classList.contains("show")); }
+    delete state.trips["t-none"]; delete state.trips["t-one"]; openTrip("sf-2026"); save(state);
+    return out.join(" | ");
+  });
+  eq("a trip with no stops, or one stop, keeps the whole-map view", few, "1,0,0 true false | 1,0,0 true false");
+  ok("no console errors on the fitted map", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -1745,7 +1869,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v11 · build 2026-11-28");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v12 · build 2026-11-28");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
