@@ -1,29 +1,27 @@
 # Mile Marker — handoff
 
 ## Status
-v12 · Nov 28 · two commits on 62ac41b, cloud session: v11 data `a4851b0` (Carmel road line and road miles) then v12 UI (this commit; hash: `git log -1`): the trip map opens zoomed to the route. Earlier today: v8 `a3bb833`, v9 `95bb969`, v10 `e541cd5`. index.html 3,039 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`). SF seed still sf-move v118 `a0489f4`.
+v13 · Nov 28 · one commit on 368fae1 (hash: `git log -1`), cloud session. The Carmel trip's first charging session (Gilroy), a boot sync that delivers seeded sessions to a trip already on the phone, and one engine fix the data needed. Earlier today: v8 `a3bb833`, v9 `95bb969`, v10 `e541cd5`, v11 `a4851b0`, v12 `94d6811`. index.html 3,087 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`).
 
-## Board waiver (v11 and v12 only)
-Chad waived the board for these two changes on Nov 28: on the road, /board is Mac-only. There is no BOARD-REVIEWED line. For v11 he also overrode the board's v9 ruling "the seed carries no route arrays". The waiver covers v11 and v12 and nothing after; the Board room rule in CLAUDE.md stands. (v10 ran on its own one-change waiver.)
+## Board waiver
+v13 ran under Chad's trip waiver, as his Nov 28 message put it: "Data-only update under Chad's trip waiver". No BOARD-REVIEWED line. Earlier waivers the same day: v10 (one UI change), v11 + v12 (road line, map fit). The Board room rule in CLAUDE.md stands for anything not named by a waiver. NOTE: v13 is not purely data. See "Engine fix" below; Chad was told in the session report.
 
 ## Built (this session)
-- v11 (a4851b0): IMPORT_CARMEL :2614 carries `CARMEL_ROUTE_DOWN` / `_BACK` (:2596, 32 points a leg), 123 mi each way, miSrc "osrm"; patchCarmelRoute :2684 (boot :3023, once, `state.meta.carmelRouteV1`) gives a trip seeded earlier the route where a stop has none and road miles only where miSrc is still "est". Verified: `npm test` (w).
-- v12 fit, fitView :1163: the opening view (`HOME`) is the bounding box of every stop and route point fitted inside the visible box with 30 / 26 map units of room for pins and labels; fewer than two stops keeps the whole map. It is a scale + translate on the existing zoom layer: proj(), the route model and stored data are untouched. syncHome :1175 snaps to it for a new trip or when the view was still on it, so a re-render or resize never undoes a pinch. Verified: (x) at 390 and 1194; shots/w390- and w1194-11-map-carmel.png, -carmel-live.png and -map-sf.png looked at.
-- v12 Reset, resetMapZoom :1238: returns to `HOME`, not the whole-US view. The Reset button and one-finger panning now key off "away from the opening view" (in or out) instead of "above 1×"; on the opening view one finger still scrolls the page. Pinch reaches 5× past the opening view (`ZMAX`) and back out to the whole map.
-- v12 scaling fix (the first fitted screenshot showed a blob: at 16× the road drew 40 units wide and state borders 11): applyZoom :1200 now keeps the three route strokes and the state borders at their 1× weight on screen (`ZSTROKE` :1162, inline stroke-width ÷ zoom), and the state abbreviations are counter-scaled like the pins. No CSS rule changed. This also applies when pinching the SF trip: its line no longer thickens with zoom.
-- sf-2026 pin unchanged from v10 (stored JSON, Stats, Spend still v7's; Trip text as v10). 449 assertions (default TZ and Pacific/Auckland). v12 mutations, each red then restored bit-identical: fit returns the whole map; Reset goes to whole-US; fit ignores route points; two-stop guard dropped; one finger pans at home; Reset shows above 1×; strokes scale again; labels scale again; re-render always snaps; no refit on a new trip; no padding; zoom ceiling left at 5×.
+- `CARMEL_CHARGES` :2638: ONE LINE PER SESSION, in the shape and id convention of IMPORT_SF's charges. First line: `chg-001` Gilroy, CA – Arroyo Cir, 2026-11-28 14:49, 40.64 kWh at $0.49, $19.91, 23 min; coordinates approximate, from the address. IMPORT_CARMEL :2643 takes its charges from the list. To add the next session: add a line with the next id (`chg-002`, …); never reuse or renumber an id.
+- syncCarmelCharges :2733, called every boot at :3071 after the seed and the route patch: a trip with id or seed marker carmel-2026 gains any listed session whose id it does not hold. Idempotent by id; a row already there (edited, retired, dismissed from Spend) is never replaced. Only `trip.charges` is written. No spend row is added: Spend and Stats pick the session up the way they pick up every charge. Verified: `npm test` (y): exactly one Gilroy charge after two loads; Day 1 Stats 1 stop, 23 min, $19.91; one Spend row on Day 1 at Carmel ($788 with the hotel); fresh install the same; shots/w390- and w1194-12-carmel-charge.png and -charge-spend.png looked at.
+- Engine fix, chargeLoc :884 (and `locate(p, onlyLeg)` :857): with the data alone the Gilroy session snapped to the DRIVE HOME, because both legs share that road: Trip progress read "168 mi · 68%" and Day 1's longest stint 168 mi. A dated session now belongs to the leg its day drives, when that leg passes about as close to the charger as the nearest point AND the two answers lie further apart along the route than their distances from the charger explain (a doubled road). routePos :1567 and the day stints use it. Verified: (y) Day 1 reads 78 mi · 32%; the same charger dated Day 3 resolves to 168; no sf-2026 session moves (Chandler by Mom's, the near miss, stays put); sf-2026 pin unchanged.
+- 472 assertions (default TZ and Pacific/Auckland). Mutations, each red then restored bit-identical: idempotency check dropped; seed-marker check dropped; day rule removed; day rule always wins; sync also writes a spend row.
 
 ## Rough
-- Both Carmel legs follow the same road, so live tracking can still flip between them (locate() takes the nearest point on the whole line).
-- The base map is still sf-move's coarse outline: at the Carmel zoom the San Francisco pin sits in the water and the coast is a few straight edges. That is 3c.
-- v12 mutations covered the fit, Reset and ten neighbours, not every (x) assertion: the pan-distance, Reset-shows-after-pinch and gate assertions have no mutation of their own.
-- Pinch and pan were tested with synthetic pointer events in Chromium, not fingers; nothing run on a real iPhone or iPad.
-- Carried: the road lines end on the highway (0.8 mi from the SF pin, 2.4 mi from the Carmel pin); miles are OSRM's, fetched outside this box; hotel row reads 12:00 AM; adopted phone trip keeps its own id; no trip can be deleted in the app.
+- The line under the map still reads "0 of 246 mi" until a stop is ticked Arrived (it is arrival-based) while Trip progress reads 78 mi from the charger. Same behaviour as the SF trip had; not touched.
+- If a charging row for this session was typed into Spend by hand, Spend now shows both; delete the hand-typed one.
+- LIVE TRACKING on the doubled road is still unfixed: a fix is undated, so locate() can still flip between the way down and the way home.
+- Carried: SF pin sits in the water at the Carmel zoom (3c); hotel row reads 12:00 AM; adopted phone trip keeps its own id; no trip can be deleted in the app; nothing run on a real iPhone or iPad.
 
 ## Where things live
-- Trip map :912–:1300 (fit and zoom :1150–:1300); Carmel seed and patch :2586–:2705; boot :3016–:3035; stop cards :1310–:1390; footer :616.
-- Tests: `npm test` (a–x + sf pin), `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. (w) smoke.mjs :1664, (x) :1738. Cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`. The "milemarker" cloud environment allows epicminds-eng.github.io for the live-footer check.
+- locate / chargeLoc :857–:895; trip map and fit :930–:1320; routePos :1567; Carmel seed, charges, patches :2586–:2750; boot :3062–:3085; footer :616.
+- Tests: `npm test` (a–y + sf pin), `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. (y) smoke.mjs :1859. Cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`. The "milemarker" cloud environment allows epicminds-eng.github.io for the live-footer check.
 
 ## Next
-- ON HOLD again after v12. Do not start or offer the next build until Chad reopens it.
-- 3b board asks (unchanged); 3c = base-map detail. Later privacy build: the street address, Expedia number and Mom's coordinates in IMPORT_SF.
+- More Carmel sessions are coming on the drive home: one line each in `CARMEL_CHARGES`, footer bump, the gates, push.
+- Otherwise ON HOLD: do not start or offer another build until Chad reopens it. 3b board asks unchanged; 3c = base-map detail; later privacy build for IMPORT_SF.

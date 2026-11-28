@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v12 · build 2026-11-28</div>
+  <div class="appver" id="appVer">Mile Marker v13 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -854,10 +854,12 @@
     placeLabels();
   }
   function legOf(i){for(var k=0;k<RT.stops.length-1;k++){if(i>=RT.STOPW[k]&&i<RT.STOPW[k+1])return k;}return Math.max(0,RT.stops.length-2);}
-  function locate(p){   /* nearest point on the route polyline → {seg,t,dist,miles,leg}; null when there is no route yet */
+  function locate(p,onlyLeg){   /* nearest point on the route polyline → {seg,t,dist,miles,leg}; null when there is no route yet. onlyLeg keeps the search to one leg */
     if(RT.WP.length<2)return null;
-    var best=null;
+    var best=null,one=typeof onlyLeg==="number";
+    if(one&&(onlyLeg<0||onlyLeg>RT.stops.length-2))return null;
     for(var i=0;i<RT.WP.length-1;i++){
+      if(one&&(i<RT.STOPW[onlyLeg]||i>=RT.STOPW[onlyLeg+1]))continue;
       var A=RT.WP[i],B=RT.WP[i+1],k=Math.cos((A.lat+B.lat)/2*Math.PI/180);
       var ax=A.lng*k,ay=A.lat,bx=B.lng*k,by=B.lat,px=p.lng*k,py=p.lat;
       var dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;
@@ -870,6 +872,24 @@
     posLen+=best.t*RT.CHORD[best.seg];
     best.leg=leg;best.miles=RT.CUM[leg]+(legLen?posLen/legLen:0)*(+RT.stops[leg+1].mi||0);
     return best;
+  }
+  /* Where a logged charging session sits along the route. A round trip drives the same road twice, so
+     the nearest point alone cannot say which pass it was — the session's DATE can. On a driving day it
+     belongs to the leg that day drives, when that leg passes about as close to the charger as the
+     nearest point does AND the two answers lie further apart along the route than their distances
+     from the charger could explain — which only happens where the route doubles back on itself. Next
+     to a shared stop on a one-way trip (Chandler by Mom's on the SF route) the two answers are a few
+     miles apart and both a few miles off the road: that is not a doubled road, and nothing moves. */
+  var CHG_LEG_SLACK=5;   /* miles */
+  function chargeLoc(c){
+    var p={lat:+c.lat,lng:+c.lng},l=locate(p);
+    if(!l||!c.date)return l;
+    var d=dayForDate(parseYMD(c.date));
+    if(d<1||isRestDay(d))return l;
+    var k=RT.stops.indexOf(stopForDay(d))-1;
+    if(k<0||k===l.leg)return l;
+    var l2=locate(p,k);
+    return (l2&&l2.dist<=l.dist+CHG_LEG_SLACK&&Math.abs(l2.miles-l.miles)>l.dist+l2.dist+CHG_LEG_SLACK)?l2:l;
   }
   /* The stop that CLOSES a day — the one you sleep at. This is the authority for which stop a
      charge or a spend row belongs to: sf-move stamps charges with nearestStop(), so a Day 5 session
@@ -1408,7 +1428,7 @@
     var miles=+st.mi||0,d2d=(rolledT!==null&&arrivedT!==null&&arrivedT>rolledT)?(arrivedT-rolledT)/60000:null;
     var drive=d2d!==null?d2d-min:null,mph=(drive!==null&&drive>0)?miles/(drive/60):null;
     var prev=RT.CUM[k-1]||0,stints=[];
-    ch.forEach(function(c){var l=locate({lat:+c.lat,lng:+c.lng});if(!l)return;stints.push(l.miles-prev);prev=l.miles;});
+    ch.forEach(function(c){var l=chargeLoc(c);if(!l)return;stints.push(l.miles-prev);prev=l.miles;});
     var longest=stints.length?Math.max.apply(null,stints):null,whmi=(kwh>0&&miles>0)?kwh/miles*1000:null;
     return{d:d,stop:st,rolled:rolled,arrived:arrived,rolledT:rolledT,arrivedT:arrivedT,rolledTz:rTz,tz:aTz,miles:miles,ch:ch,kwh:kwh,cost:cost,chMin:min,d2d:d2d,drive:drive,mph:mph,longest:longest,whmi:whmi};
   }
@@ -1546,7 +1566,7 @@
   /* ---------- TRIP PROGRESS strip under the map: route by cumulative miles, fill to the current position, stops as circles, three tiles. The flag cycles the metric (trip.stats.arcMetric) ---------- */
   function routePos(){   /* live fix if tracking, else the furthest of: Arrived stops, logged (non-planned) charger positions */
     var pr=tripProgress();if(pr.live)return pr.miles;var m=pr.miles;
-    chargesOf().forEach(function(c){if(c.planned||!c.date||!isFinite(+c.lat))return;var l=locate({lat:+c.lat,lng:+c.lng});if(l&&l.miles>m&&l.miles<=RT.TOTAL)m=l.miles;});
+    chargesOf().forEach(function(c){if(c.planned||!c.date||!isFinite(+c.lat))return;var l=chargeLoc(c);if(l&&l.miles>m&&l.miles<=RT.TOTAL)m=l.miles;});
     return m;
   }
   function renderTripProg(){
@@ -2611,6 +2631,15 @@
     var r=id==="carmel"?CARMEL_ROUTE_DOWN:(id==="home-return"?CARMEL_ROUTE_BACK:null);
     return r?r.map(function(p){return [p[0],p[1]];}):null;
   }
+  /* Charging sessions on the Carmel trip, copied from the Tesla app: ONE LINE PER SESSION, in the shape
+     and id convention of IMPORT_SF's charges. Ids are never reused or renumbered. A new line here reaches
+     a fresh install through IMPORT_CARMEL and a trip that is already seeded through syncCarmelCharges().
+     Coordinates are approximate (taken from the charger's address). */
+  var CARMEL_CHARGES=[
+    {id:"chg-001", name:"Gilroy, CA – Arroyo Cir", addr:"8155 Arroyo Cir, Gilroy, CA 95020", lat:37.026, lng:-121.564, date:"2026-11-28", time:"14:49", kwh:40.64, rate:0.49, cost:19.91, min:23}
+  ];
+  function carmelCharges(){return JSON.parse(JSON.stringify(CARMEL_CHARGES));}   /* fresh copies: a trip never shares a row with the list */
+  function isCarmelSeed(id,t){return !!t&&(id===CARMEL_TRIP_ID||t.id===CARMEL_TRIP_ID||t.seed===CARMEL_TRIP_ID);}
   function IMPORT_CARMEL(){
     var tz="America/Los_Angeles";
     return normalizeTrip({
@@ -2632,7 +2661,7 @@
          route:carmelRoute("home-return")}
       ],
       waypts:[],
-      charges:[],
+      charges:carmelCharges(),
       expenses:[
         {id:"exp-carmel-hotel",cat:"hotel",amount:768.52,note:"Carmel River Inn & Cottages · booked Orbitz",date:"2026-11-28"}
       ],
@@ -2695,6 +2724,24 @@
     state.meta.carmelRouteV1=true;
     saveSeed(state);
     return true;
+  }
+  /* Every boot: a seeded Carmel trip gains any session in CARMEL_CHARGES whose id it does not have yet.
+     Idempotent by charge id, so a second load adds nothing and a session already there — edited,
+     retired or dismissed from Spend — is left exactly as it is. Only trip.charges is written: no
+     stamps, spend rows, miles, routes or active trip. Spend and Stats pick the session up the way they
+     pick up every charge, so there is no separate spend row to double it. */
+  function syncCarmelCharges(){
+    var added=0;
+    Object.keys(state.trips).forEach(function(id){
+      var t=state.trips[id];if(!isCarmelSeed(id,t))return;
+      t.charges=t.charges||[];
+      carmelCharges().forEach(function(c){
+        if(t.charges.some(function(x){return x.id===c.id;}))return;
+        t.charges.push(c);added++;
+      });
+    });
+    if(added)saveSeed(state);
+    return added;
   }
 
   /* ---------- TRIPS list: the launch screen ---------- */
@@ -3021,6 +3068,7 @@
   else refreshSFSeed();   /* an SF trip built from an older revision is brought forward, never rebuilt */
   seedCarmel();   /* once per install, after the SF pair so a fresh install still opens on the SF trip, before the first route build */
   patchCarmelRoute();   /* once per install, after the seed: a Carmel trip seeded before v11 gains its road line and road miles */
+  syncCarmelCharges();   /* every boot, after the seed: sessions added to CARMEL_CHARGES since this trip was seeded */
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){
