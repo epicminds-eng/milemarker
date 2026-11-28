@@ -153,7 +153,7 @@
   #page-trip.active{animation:springIn .38s cubic-bezier(.22,1,.36,1);}
   .tripmap{position:relative;background:var(--cell);border-radius:14px;padding:0 0 4px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.05);overflow:hidden;}
   .tripmap svg{width:100%;height:auto;aspect-ratio:380/300;display:block;touch-action:pan-y;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;}
-  .tripmap svg.zoomed{touch-action:none;}   /* one finger pans only while zoomed; at 1× the page scrolls as usual */
+  .tripmap svg.zoomed{touch-action:none;}   /* one finger pans only while away from the opening view; on it the page scrolls as usual */
   .zoomlayer{transform-origin:0 0;}
   .mapreset{position:absolute;top:12px;right:12px;z-index:2;font-family:inherit;font-size:12px;font-weight:600;line-height:1;padding:7px 11px;border-radius:999px;border:0;background:rgba(255,255,255,.94);color:var(--blue);box-shadow:0 1px 3px rgba(0,0,0,.18);opacity:0;transform:scale(.9);pointer-events:none;transition:opacity .25s ease-out,transform .35s cubic-bezier(.22,1,.36,1);}
   .mapreset.show{opacity:1;transform:none;pointer-events:auto;}
@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v10 · build 2026-11-28</div>
+  <div class="appver" id="appVer">Mile Marker v12 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -990,7 +990,10 @@
       Z.markers.push({el:e,c:true,x:+(cx!==null?cx:e.getAttribute("x")),y:+(cy!==null?cy:e.getAttribute("y"))});
     });
     Array.prototype.forEach.call(tripUI.pos.children,function(e){Z.markers.push({el:e,c:false});});
+    /* the state abbreviations too: at a route-fitted zoom a geography-sized "CA" would fill the map */
+    Array.prototype.forEach.call($("mapAbbr").children,function(e){Z.markers.push({el:e,c:true,x:+e.getAttribute("x"),y:+e.getAttribute("y")});});
     buildLOD();
+    syncHome(false);
     applyZoom();
   }
   /* level-of-detail: charger names fade in with zoom, counter-scaled around their node.
@@ -1150,6 +1153,32 @@
   /* ---------- TRIP MAP: pinch-zoom + pan. Transform-only, rAF springs, nothing persisted ---------- */
   var VB={x:0,y:0,w:380,h:300},ZMIN=1,ZMAX=5;
   var Z={s:1,tx:0,ty:0,markers:[],ptrs:{},raf:null,anim:null,lastTap:0};
+  /* HOME is the view the map opens on and Reset returns to: the route's bounding box (every stop and
+     every route point) fitted inside the visible box with room for the pins and their labels, or the
+     whole map when the trip has fewer than two stops. It is only a scale + translate for the zoom layer —
+     proj(), the route model and the stored trip are not involved. FIT_PAD is in viewBox units, the
+     same units the constant-size pins and labels are drawn in. */
+  var HOME={s:1,tx:0,ty:0},homeKey=null,FIT_PAD_X=30,FIT_PAD_Y=26,FIT_MAX=60;
+  var ZSTROKE={"rt-case":5,"rt-base":2.6,"rt-done":2.8,"mp-state":0.7};   /* the CSS stroke widths at 1×, kept constant on screen by applyZoom */
+  function fitView(){
+    if(RT.stops.length<2||RT.PTS.length<2)return{s:1,tx:0,ty:0};
+    var x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity;
+    RT.PTS.forEach(function(p){if(p.x<x0)x0=p.x;if(p.x>x1)x1=p.x;if(p.y<y0)y0=p.y;if(p.y>y1)y1=p.y;});
+    var b=vb(),s=Math.min((b.w-2*FIT_PAD_X)/Math.max(x1-x0,0.01),(b.h-2*FIT_PAD_Y)/Math.max(y1-y0,0.01));
+    s=Math.min(FIT_MAX,Math.max(ZMIN,s));
+    ZMAX=Math.max(5,s*5);   /* pinch still reaches five times past the opening view */
+    return clampZ(s,b.x+b.w/2-s*(x0+x1)/2,b.y+b.h/2-s*(y0+y1)/2);
+  }
+  function atHome(){return Math.abs(Z.s-HOME.s)<=0.001*HOME.s&&Math.abs(Z.tx-HOME.tx)<=0.5&&Math.abs(Z.ty-HOME.ty)<=0.5;}
+  /* recompute HOME; snap the view to it for a new trip, on demand, or when the view was still sitting on
+     the old HOME (a rebuild or a resize must not undo a pinch the user made) */
+  function syncHome(force){
+    var was=atHome(),key=activeTripId;
+    HOME=fitView();
+    if(force||was||key!==homeKey){stopAnim();Z.s=HOME.s;Z.tx=HOME.tx;Z.ty=HOME.ty;}
+    else{var t=clampZ(Z.s,Z.tx,Z.ty);Z.s=t.s;Z.tx=t.tx;Z.ty=t.ty;}
+    homeKey=key;
+  }
   var zoomSvg=$("tripSvg"),zoomLayer=$("zoomLayer"),zoomReset=$("mapReset");
   var reducedMotion=!!(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   function vb(){   /* the viewBox region actually on screen: with preserveAspectRatio "slice" a height-capped SVG crops top+bottom, so the box is shorter */
@@ -1173,8 +1202,12 @@
     zoomLayer.setAttribute("transform","translate("+Z.tx.toFixed(3)+" "+Z.ty.toFixed(3)+") scale("+s.toFixed(4)+")");
     for(var i=0;i<Z.markers.length;i++){var m=Z.markers[i];
       m.el.setAttribute("transform",m.c?"translate("+m.x+" "+m.y+") scale("+k+") translate("+(-m.x)+" "+(-m.y)+")":"scale("+k+")");}
+    /* lines keep their on-screen weight: a route fitted at 16× would otherwise draw a 40-unit road and 11-unit state borders */
+    var rg=$("routeG"),ms=$("mapStates");
+    for(i=0;i<rg.children.length;i++){var w0=ZSTROKE[rg.children[i].getAttribute("class")];if(w0)rg.children[i].style.strokeWidth=(w0/s).toFixed(4)+"px";}
+    if(ms)ms.style.strokeWidth=(ZSTROKE["mp-state"]/s).toFixed(4)+"px";
     updateLOD(s);
-    var zoomed=s>1.001;
+    var zoomed=!atHome();   /* "zoomed" = away from the opening view, in or out */
     zoomSvg.classList.toggle("zoomed",zoomed);
     zoomReset.classList.toggle("show",zoomed);zoomReset.setAttribute("aria-hidden",zoomed?"false":"true");zoomReset.tabIndex=zoomed?0:-1;
   }
@@ -1202,12 +1235,12 @@
     var a=anchor||vbCenter(),q={x:(a.x-Z.tx)/Z.s,y:(a.y-Z.ty)/Z.s};
     var t=clampZ(s,a.x-s*q.x,a.y-s*q.y);springTo(t.s,t.tx,t.ty,null,!animate);
   }
-  function resetMapZoom(animate){zoomTo(1,null,animate);}
+  function resetMapZoom(animate){HOME=fitView();springTo(HOME.s,HOME.tx,HOME.ty,null,!animate);}
   var G=null;
   function ptrList(){var a=[];for(var k in Z.ptrs)a.push(Z.ptrs[k]);return a;}
   function beginGesture(prev){
     var p=ptrList();stopAnim();
-    G={s0:Z.s,tx0:Z.tx,ty0:Z.ty,t0:prev?prev.t0:performance.now(),moved:!!(prev&&prev.moved),samples:[],anchor:null};
+    G={s0:Z.s,tx0:Z.tx,ty0:Z.ty,home:atHome(),t0:prev?prev.t0:performance.now(),moved:!!(prev&&prev.moved),samples:[],anchor:null};
     if(p.length>=2){var a=p[0],b=p[1],m={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
       G.two=true;G.d0=Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));G.m0=m;G.q={x:(m.x-Z.tx)/Z.s,y:(m.y-Z.ty)/Z.s};G.anchor=m;}
     else{G.two=false;G.p0={x:p[0].x,y:p[0].y};}
@@ -1227,8 +1260,8 @@
       var s=sr>ZMAX?ZMAX+rub(sr-ZMAX,2):sr<ZMIN?ZMIN-rub(ZMIN-sr,0.35):sr,bb=zb(Math.max(ZMIN,s));
       Z.s=s;Z.tx=rubberRange(m.x-s*G.q.x,bb.txLo,bb.txHi,VB.w);Z.ty=rubberRange(m.y-s*G.q.y,bb.tyLo,bb.tyHi,VB.h);G.anchor=m;
       if(Math.abs(d-G.d0)>3||Math.hypot(m.x-G.m0.x,m.y-G.m0.y)>3)G.moved=true;
-    }else if(!G.two){   /* one finger: pan only while zoomed, so the page keeps scrolling at 1× */
-      if(G.s0<=1.001)return;
+    }else if(!G.two){   /* one finger: pan only while away from the opening view, so the page keeps scrolling on it */
+      if(G.home)return;
       var dx=pt.x-G.p0.x,dy=pt.y-G.p0.y,b1=zb(Z.s);
       Z.tx=rubberRange(G.tx0+dx,b1.txLo,b1.txHi,VB.w);Z.ty=rubberRange(G.ty0+dy,b1.tyLo,b1.tyHi,VB.h);
       if(Math.hypot(dx,dy)>3)G.moved=true;
@@ -1261,7 +1294,7 @@
   zoomSvg.addEventListener("pointerup",onUp);
   zoomSvg.addEventListener("pointercancel",onUp);
   zoomReset.addEventListener("click",function(){resetMapZoom(true);});
-  window.addEventListener("resize",function(){if(!G&&!Z.anim){var t=clampZ(Z.s,Z.tx,Z.ty);Z.s=t.s;Z.tx=t.tx;Z.ty=t.ty;applyZoom();}});
+  window.addEventListener("resize",function(){if(!G&&!Z.anim){syncHome(false);applyZoom();}});
 
   /* ---------- TRIP: hero + stop cards ---------- */
   var MISRC={osrm:"road",est:"est.",manual:"manual"};
@@ -2555,8 +2588,29 @@
   /* ---------- IMPORT: Carmel, Nov 28–30 2026 ----------
      Baked in from the booking Chad sent (the phone has no Stops sheet until Build 4). Both ends are
      city-level San Francisco: no street address, no detail line, no maps link to home. No confirmation
-     or itinerary numbers. Miles are estimates until a route is fetched: OSRM was unreachable at build. */
+     or itinerary numbers. The two legs carry a road line and road miles (v11): OSRM, fetched by Claude
+     chat on 2026-11-28 and simplified — US-101 → CA-156 → CA-1 via Gilroy, 123 mi each way. Points are
+     [lat,lng]; both lines start and end on the highway, not at a door. */
   var CARMEL_TRIP_ID="carmel-2026";
+  var CARMEL_MI=123;
+  var CARMEL_ROUTE_DOWN=[
+    [37.7676,-122.4055],[37.7378,-122.4080],[37.6793,-122.3886],[37.6542,-122.4071],[37.6124,-122.3956],[37.5884,-122.3586],
+    [37.5855,-122.3301],[37.4987,-122.2389],[37.4820,-122.1780],[37.4520,-122.1267],[37.4135,-122.0821],[37.3578,-121.8706],
+    [37.2972,-121.8113],[37.2581,-121.7975],[37.1867,-121.6878],[37.1376,-121.6378],[37.0979,-121.6046],[37.0237,-121.5631],
+    [36.9259,-121.5473],[36.8809,-121.5627],[36.8621,-121.5797],[36.8634,-121.6176],[36.8553,-121.6327],[36.8205,-121.6309],
+    [36.8001,-121.6636],[36.7893,-121.6695],[36.7679,-121.7452],[36.7523,-121.7666],[36.6917,-121.8079],[36.6468,-121.8161],
+    [36.5958,-121.8676],[36.5747,-121.9125]];
+  var CARMEL_ROUTE_BACK=[
+    [36.5747,-121.9123],[36.5956,-121.8675],[36.6467,-121.8158],[36.6913,-121.8077],[36.7494,-121.7681],[36.7677,-121.7452],
+    [36.7888,-121.6664],[36.7997,-121.6638],[36.8200,-121.6308],[36.8550,-121.6329],[36.8628,-121.6167],[36.8617,-121.5795],
+    [36.8807,-121.5625],[36.9274,-121.5469],[37.0237,-121.5631],[37.0980,-121.6043],[37.1377,-121.6375],[37.1864,-121.6868],
+    [37.2585,-121.7975],[37.2976,-121.8113],[37.3579,-121.8704],[37.4136,-122.0817],[37.4520,-122.1264],[37.4820,-122.1773],
+    [37.4988,-122.2387],[37.5856,-122.3300],[37.5885,-122.3583],[37.6125,-122.3954],[37.6542,-122.4069],[37.6792,-122.3884],
+    [37.7379,-122.4079],[37.7675,-122.4052]];
+  function carmelRoute(id){   /* a fresh copy each time: a seeded trip never shares its points with the constant */
+    var r=id==="carmel"?CARMEL_ROUTE_DOWN:(id==="home-return"?CARMEL_ROUTE_BACK:null);
+    return r?r.map(function(p){return [p[0],p[1]];}):null;
+  }
   function IMPORT_CARMEL(){
     var tz="America/Los_Angeles";
     return normalizeTrip({
@@ -2569,12 +2623,13 @@
       types:[],
       stops:[
         {id:"home",name:"San Francisco, CA",short:"SF",lat:37.77,lng:-122.42,mi:0,miSrc:"manual",tz:tz},
-        {id:"carmel",name:"Carmel, CA",short:"Carmel",lat:36.54,lng:-121.91,mi:120,miSrc:"est",tz:tz,
-         overnight:true,nights:2,
+        {id:"carmel",name:"Carmel, CA",short:"Carmel",lat:36.54,lng:-121.91,mi:CARMEL_MI,miSrc:"osrm",tz:tz,
+         route:carmelRoute("carmel"),overnight:true,nights:2,
          hotel:"Carmel River Inn & Cottages · 26600 Oliver Rd",
          detail:"Studio Cottage with Wet Bar · check-in 4 PM · check-out 11 AM",
          mapsUrl:"https://maps.apple.com/?address=26600%20Oliver%20Rd%2C%20Carmel%2C%20CA"},
-        {id:"home-return",name:"San Francisco, CA",short:"Home",lat:37.77,lng:-122.42,mi:120,miSrc:"est",tz:tz}
+        {id:"home-return",name:"San Francisco, CA",short:"Home",lat:37.77,lng:-122.42,mi:CARMEL_MI,miSrc:"osrm",tz:tz,
+         route:carmelRoute("home-return")}
       ],
       waypts:[],
       charges:[],
@@ -2619,6 +2674,25 @@
       }else state.trips[seed.id]=seed;
     }
     state.meta.carmelSeededV1=true;
+    saveSeed(state);
+    return true;
+  }
+  /* v11, once per install (state.meta.carmelRouteV1): a Carmel trip seeded by v9 or v10 has 120-mile
+     estimates and no road line. Give its two legs the route where the stop has none, and the road
+     miles only where the miles are still the seed's estimate — a hand edit is never overwritten.
+     Nothing else on the trip is touched: no stamps, log, spend, expenses, dates or active trip. */
+  function patchCarmelRoute(){
+    if(state.meta.carmelRouteV1)return false;
+    Object.keys(state.trips).forEach(function(id){
+      var t=state.trips[id];
+      if(!t||!(id===CARMEL_TRIP_ID||t.id===CARMEL_TRIP_ID||t.seed===CARMEL_TRIP_ID))return;
+      (t.stops||[]).forEach(function(s){
+        var r=carmelRoute(s.id);if(!r)return;
+        if(!Array.isArray(s.route)||!s.route.length)s.route=r;
+        if(s.miSrc==="est"){s.mi=CARMEL_MI;s.miSrc="osrm";}
+      });
+    });
+    state.meta.carmelRouteV1=true;
     saveSeed(state);
     return true;
   }
@@ -2946,6 +3020,7 @@
   if(!Object.keys(state.trips).length&&!state.meta.sfSeededV1)seedSFTrip();
   else refreshSFSeed();   /* an SF trip built from an older revision is brought forward, never rebuilt */
   seedCarmel();   /* once per install, after the SF pair so a fresh install still opens on the SF trip, before the first route build */
+  patchCarmelRoute();   /* once per install, after the seed: a Carmel trip seeded before v11 gains its road line and road miles */
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){
