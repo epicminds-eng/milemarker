@@ -112,7 +112,7 @@ const buildTwoShapedState = () => ({
       ui: {}, stats: {}
     }
   },
-  meta: { touched: {}, stamped: true, sfSeededV1: true }
+  meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true }
 });
 
 const seed = () => ({
@@ -120,7 +120,7 @@ const seed = () => ({
     vehicles: [{ id: "v-my", name: "Model Y", type: "ev", kwhPerMi: 0.27, epaWhMi: 270 }], defaultVehicleId: "v-my" },
   templates: { base: [], byType: {} },
   trips: { "t-fixture": FIXTURE },
-  meta: { touched: {}, stamped: true }
+  meta: { touched: {}, stamped: true, carmelSeededV1: true }
 });
 
 /* A round trip with a two-night stay: Start → Stay (nights 2) → Back, 120-mile legs, the way home
@@ -194,6 +194,8 @@ const run = async () => {
     shotCount++;
   };
   const browser = await launchChromium();
+  /* since v9 a fresh install lists Carmel (Planning) above the finished SF trip — name the SF card, never "the first" */
+  const sfCardLoc = () => page.locator(".trcard").filter({ hasText: "Chicago → San Francisco" });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, userAgent: IPHONE_UA,
     deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
@@ -210,7 +212,7 @@ const run = async () => {
   await page.goto(APP);
   await page.waitForSelector("#page-trip.active, #page-trips.active");
   /* the SF seed owns the true fresh install — (f) covers it; (a) is the no-trips screen */
-  await page.evaluate(() => { localStorage.clear(); localStorage.setItem("mileMarker_v1", JSON.stringify({ trips: {}, meta: { touched: {}, stamped: true, sfSeededV1: true } })); });
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem("mileMarker_v1", JSON.stringify({ trips: {}, meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true } })); });
   errors.length = 0;
   await page.reload();
   await page.waitForSelector("#page-trips.active");
@@ -442,13 +444,13 @@ const run = async () => {
     await page.locator("#beforeLeave .sec-head .m").innerText());
   await page.locator("#nav-back").click();
   await page.waitForSelector("#page-trips.active");
-  const sfCard = (await page.locator(".trcard").first().innerText()).replace(/\n/g, " · ");
+  const sfCard = (await sfCardLoc().innerText()).replace(/\n/g, " · ");
   ok(`Trips card: Done · Sept 6 – … · ${sf.total.toLocaleString()} mi · 6 days`,
     /Done/.test(sfCard) && /Sept 6 – …/.test(sfCard) &&
     new RegExp(`${sf.total.toLocaleString()} mi · 6 days · \\$`).test(sfCard), sfCard);
   ok("no console errors on the seeded SF trip", errors.length === 0, errors.join(" | "));
   await shot(page, "05-trips-sf.png");
-  await page.locator(".trcard").first().click();
+  await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.waitForTimeout(500);
   await shot(page, "06-sf-trip-tab.png");
@@ -519,7 +521,7 @@ const run = async () => {
     fixture.spend.entries.length + INJ_SURVIVORS.length - fixtureSwept.length - fixtureRetired.length);
   const sweptGone = await page.evaluate(ids => ids.filter(id => state.trips["sf-2026"].spend.entries.some(e => e.id === id)), fixtureSwept);
   eq("every fixture row the sweep was entitled to take is gone", sweptGone.join(","), "");
-  eq("merged onto sf-2026 only", merged.onlyTrip, "sf-2026");
+  eq("merged onto sf-2026 only — no trip added beside the two a fresh install seeds", merged.onlyTrip, "sf-2026,carmel-2026");
 
   /* the day decides the stop: sf-move stamps Buckeye/Quartzsite/Indio with nearestStop() → "moms",
      but they are Day 5 sessions and Day 5 closes at Coalinga */
@@ -576,7 +578,7 @@ const run = async () => {
   eq("no planned row survives on a day that has an actual of the same kind", stale.bad.join(","), "");
   ok("a planned pet fee on a day with no real one is left alone", stale.plannedKane.includes("inj-p4@4"), JSON.stringify(stale.plannedKane));
 
-  await page.locator(".trcard").first().click();
+  await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   const after = await page.evaluate(() => ({ pos: routePos(), cumAmarillo: RT.CUM[2] }));
   ok("progress at or past Amarillo", after.pos >= after.cumAmarillo - 0.5, `${after.pos} vs ${after.cumAmarillo}`);
@@ -644,7 +646,7 @@ const run = async () => {
   ok("the Water row stays under its original id at 18.72",
     keep(handRow.id) && keep(handRow.id).note === "Water" && keep(handRow.id).amount === 18.72, JSON.stringify(keep(handRow.id)));
   /* the kept seed rows render as ordinary actuals — no planned tag, the amount shown plain */
-  await page.locator(".trcard").first().click();
+  await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.locator("#nav-spend").click();
   await page.waitForSelector("#page-spend.active");
@@ -696,7 +698,7 @@ const run = async () => {
   dialogAction = "dismiss";
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /cancelled/.test(document.getElementById("dataStatus").textContent));
-  eq("cancelling the confirm keeps the trip", await page.evaluate(() => Object.keys(state.trips).join(",")), "sf-2026");
+  eq("cancelling the confirm keeps the trips", await page.evaluate(() => Object.keys(state.trips).join(",")), "sf-2026,carmel-2026");
   /* junk is refused */
   await page.locator("#dataPaste").fill("not json at all");
   await page.locator("#dataImport").click();
@@ -782,7 +784,7 @@ const run = async () => {
   const wantCar = Object.keys(dispExpect).filter(k => dispExpect[k] === "car").length;
   const wantShip = Object.keys(dispExpect).filter(k => dispExpect[k] === "ship").length;
   const sellIds = Object.keys(dispExpect).filter(k => ["sell", "leave"].includes(dispExpect[k]));
-  await page.locator(".trcard").first().click();
+  await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.locator("#nav-pack").click();
   await page.waitForSelector("#page-pack.active");
@@ -853,7 +855,7 @@ const run = async () => {
     await page.waitForSelector(".modal-back");
     await noTilde(`${w} App data export`);
     await page.locator(".modal-back #dmDone").click();
-    await page.locator(".trcard").first().click();
+    await sfCardLoc().click();
     await page.waitForSelector("#page-trip.active");
     await page.waitForTimeout(600);
     await shot(page, `w${w}-2-trip.png`);
@@ -909,6 +911,7 @@ const run = async () => {
   /* the words themselves: no seed note and no fixture note carries a tilde either */
   const seedNotes = await page.evaluate(() => JSON.stringify(IMPORT_SF()));
   ok("no tilde in any IMPORT_SF string", seedNotes.indexOf("~") < 0);
+  ok("no tilde in any IMPORT_CARMEL string", (await page.evaluate(() => JSON.stringify(IMPORT_CARMEL()))).indexOf("~") < 0);
   ok("no tilde in any fixture string", sfExport.indexOf("~") < 0);
   ok("no console errors at either width", errors.length === 0, errors.join(" | "));
 
@@ -1094,7 +1097,7 @@ const run = async () => {
     await page.locator("#dataPaste").fill(JSON.stringify(TAPPED));
     await page.locator("#dataImport").click();
     await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
-    await page.locator(".trcard").first().click();
+    await sfCardLoc().click();
     await page.waitForSelector("#page-trip.active");
     const t6 = await page.evaluate(() => { const r = dayStats(RT.DAYS), r3 = dayStats(3);
       return { d2d: r.d2d, rolledTz: r.rolledTz, tz: r.tz, d3: r3.d2d }; });
@@ -1162,7 +1165,7 @@ const run = async () => {
   await page.locator("#dataPaste").fill(sfExport);
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
-  await page.locator(".trcard").first().click();
+  await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.waitForTimeout(2800);   /* the import toast carries no percent, but let it clear before reading the page */
   /* the app's own sums: every driven day's charger minutes vs only the stamped days' */
@@ -1216,7 +1219,7 @@ const run = async () => {
     await page.locator("#nav-back").click();
     await page.waitForSelector("#page-trips.active");
     ok(`${w} Trips: no "126%" anywhere`, !(await page.evaluate(() => document.body.innerText)).includes("126%"));
-    await page.locator(".trcard").first().click();
+    await sfCardLoc().click();
     await page.waitForSelector("#page-trip.active");
     await page.waitForTimeout(200);
   }
@@ -1335,7 +1338,7 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(({ rest, fx }) => {
     localStorage.clear();
-    localStorage.setItem("mileMarker_v1", JSON.stringify({ trips: { "t-rest": rest, "t-fixture": fx }, meta: { touched: {}, stamped: true, sfSeededV1: true } }));
+    localStorage.setItem("mileMarker_v1", JSON.stringify({ trips: { "t-rest": rest, "t-fixture": fx }, meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true } }));
     localStorage.setItem("mileMarkerActive", "t-rest");
   }, { rest: REST, fx: FIXTURE });
   await page.reload();
@@ -1448,6 +1451,145 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on rest days and round trips", errors.length === 0, errors.join(" | "));
 
+  /* ---- (u) the Carmel seed (Build v9): create on a fresh install, adopt the phone-made trip, once ---- */
+  console.log("\n(u) Carmel seed");
+  errors.length = 0;
+  const lsState = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")));
+  const bootWith = async (st, active) => {
+    await page.evaluate(({ st, active }) => {
+      localStorage.clear();
+      if (st) localStorage.setItem("mileMarker_v1", JSON.stringify(st));
+      if (active) localStorage.setItem("mileMarkerActive", active);
+    }, { st, active });
+    await page.reload();
+    await page.waitForSelector("#page-trip.active, #page-trips.active");
+  };
+  const phoneTrip = (over) => ({ id: "tphone1", name: " Carmel ", status: "planning", departDate: "2026-11-28", endDate: "",
+    vehicle: { id: "v-my", type: "ev", name: "Model Y", kwhPerMi: 0.27, epaWhMi: 270 }, types: [], stops: [], waypts: [], charges: [], expenses: [],
+    spend: { entries: [{ id: "e-hand", amount: 12.5, cat: "food", note: "Coffee", day: 1, stopId: null, ts: 1, planned: false, billsLater: false }], dismissed: {} },
+    pack: { items: [], packed: {}, beforeLeave: [], collapsed: {}, blSeeded: true }, log: { arrived: {}, arrivedAt: {}, rolled: {} }, ui: {}, stats: {}, ...(over || {}) });
+  const hotelRows = st => Object.values(st.trips).map(t => t.spend.entries.filter(e => e.cat === "hotel").length).reduce((a, b) => a + b, 0);
+
+  /* a true fresh install */
+  await bootWith(null, null);
+  let cSt = await lsState();
+  eq("fresh install: sf-2026 and carmel-2026 both exist and sf is the active trip",
+    Object.keys(cSt.trips).sort().join(",") + " " + (await page.evaluate(() => localStorage.getItem("mileMarkerActive"))), "carmel-2026,sf-2026 sf-2026");
+  eq("…with the seed recorded in meta", cSt.meta.carmelSeededV1, true);
+  /* the seeded trip, opened */
+  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.waitForTimeout(300);
+  const cSeed = await page.evaluate(() => {
+    const seed = IMPORT_CARMEL(), sfHome = IMPORT_SF().stops.slice(-1)[0];
+    return { legs: RT.stops.length - 1, total: RT.TOTAL, sum: seed.stops.reduce((a, x) => a + (+x.mi || 0), 0), days: RT.DAYS,
+      ids: T().stops.map(x => x.id).join(","), src: T().stops.slice(1).map(x => x.miSrc + ":" + x.mi).join(","), marker: T().seed,
+      cards: document.querySelectorAll("#page-trip .tripstop").length, badges: [...document.querySelectorAll("#page-trip .tripstop .sptag")].map(b => b.textContent).join(","),
+      day2: stopForDay(2).id, rest2: isRestDay(2), tz: T().stops.map(x => x.tz).join(","),
+      homes: seed.stops.filter(x => /^home/.test(x.id)).map(x => [x.name, !!x.mapsUrl, !!x.detail, !!x.hotel, !!x.route].join("/")).join(" "),
+      reuse: seed.stops.some(x => x.lat === sfHome.lat || x.lng === sfHome.lng), json: JSON.stringify(seed) };
+  });
+  eq("seeded trip: two legs, three days, total = the sum of its legs", cSeed.legs + " / " + cSeed.days + " / " + cSeed.total, "2 / 3 / " + cSeed.sum);
+  eq("…stops home → carmel → home-return, all Pacific time", cSeed.ids + " " + cSeed.tz, "home,carmel,home-return America/Los_Angeles,America/Los_Angeles,America/Los_Angeles");
+  eq("…both legs are 120 estimated miles with the est. badge", cSeed.src + " " + cSeed.badges, "est:120,est:120 est.,est.");
+  eq("…three stop cards, and Day 2 is a rest day at Carmel", cSeed.cards + " " + cSeed.day2 + " " + cSeed.rest2, "3 carmel true");
+  eq("…both home stops are city-level only: no maps link, detail, hotel or route", cSeed.homes, "San Francisco, CA/false/false/false/false San Francisco, CA/false/false/false/false");
+  ok("…and do not reuse IMPORT_SF's San Francisco coordinates", cSeed.reuse === false);
+  ok("no tilde, no long number and no confirmation wording in any IMPORT_CARMEL string", cSeed.json.indexOf("~") < 0 && !/\d{7,}/.test(cSeed.json) && !/confirm|itinerary/i.test(cSeed.json), cSeed.json.slice(0, 80));
+  const hotelRow = async () => {
+    await page.evaluate(() => { openTrip("carmel-2026"); document.getElementById("nav-spend").click(); });
+    await page.waitForTimeout(250);
+    return page.evaluate(() => { const rows = T().spend.entries.filter(e => e.id === "exp-carmel-hotel"), r = rows[0] || {};
+      return { n: rows.length, hotels: T().spend.entries.filter(e => e.cat === "hotel").length, amount: r.amount, day: r.day, stop: r.stopId, planned: r.planned,
+        dom: document.querySelectorAll('#spendDays .sprow[data-id="exp-carmel-hotel"]').length,
+        text: (document.querySelector('#spendDays .sprow[data-id="exp-carmel-hotel"]') || { innerText: "" }).innerText.replace(/\s+/g, " ") }; });
+  };
+  let cHotel = await hotelRow();
+  eq("one actual hotel row: $768.52 on Day 1 at Carmel", [cHotel.n, cHotel.hotels, cHotel.amount, cHotel.day, cHotel.stop, cHotel.planned, cHotel.dom].join(" "), "1 1 768.52 1 carmel false 1");
+  ok("…rendered with the inn and Orbitz in its note", /Carmel River Inn & Cottages · booked Orbitz/.test(cHotel.text) && /768\.52/.test(cHotel.text), cHotel.text);
+  await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active");
+  await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active");
+  cHotel = await hotelRow();
+  cSt = await lsState();
+  eq("after two reloads: still one hotel row and still two trips", [cHotel.n, cHotel.hotels, cHotel.dom, Object.keys(cSt.trips).length].join(" "), "1 1 1 2");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => { openTrip("carmel-2026"); document.getElementById("scroll").scrollTop = 0; });
+    await onDay(1, () => { renderAll(); });
+    await page.waitForTimeout(600);
+    await shot(page, `w${w}-8-carmel-trip.png`);
+    await noTilde(`${w} Carmel Trip`);
+    await page.evaluate(() => document.querySelector("#page-trip .tripstop").scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(250);
+    await shot(page, `w${w}-8-carmel-stops.png`);
+    await onDay(1, () => { document.getElementById("nav-spend").click(); document.getElementById("scroll").scrollTop = 0; });
+    await page.waitForTimeout(350);
+    await shot(page, `w${w}-8-carmel-spend.png`);
+    await noTilde(`${w} Carmel Spend`);
+    await onDay(1, () => { document.querySelector('#spendDays .spday[data-day="1"]').scrollIntoView({ block: "start" }); });
+    await page.waitForTimeout(250);
+    await shot(page, `w${w}-8-carmel-spend-day1.png`);
+    await page.locator("#nav-back").click();
+    await page.waitForSelector("#page-trips.active");
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-8-carmel-trips.png`);
+    await noTilde(`${w} Trips with Carmel`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  const carmelCard = (await page.locator(".trcard").filter({ hasText: "Carmel" }).innerText()).replace(/\n/g, " · ");
+  ok("Trips card: Carmel · Nov 28 – Nov 30, 2026 · 240 mi · 3 days", /Nov 28 – Nov 30, 2026/.test(carmelCard) && /240 mi · 3 days/.test(carmelCard), carmelCard);
+
+  /* a Carmel trip that leaves the state stays gone */
+  await page.evaluate(() => { const st = JSON.parse(localStorage.getItem("mileMarker_v1")); delete st.trips["carmel-2026"]; localStorage.setItem("mileMarker_v1", JSON.stringify(st)); localStorage.setItem("mileMarkerActive", "sf-2026"); });
+  await page.reload(); await page.waitForSelector("#page-trip.active");
+  await page.reload(); await page.waitForSelector("#page-trip.active");
+  cSt = await lsState();
+  eq("a Carmel trip removed from state stays gone after two reloads", Object.keys(cSt.trips).join(","), "sf-2026");
+
+  /* adoption: the phone-made trip, name typed with spaces, one spend row, it is the active trip */
+  await bootWith({ trips: { tphone1: phoneTrip() }, meta: { touched: {}, stamped: true, sfSeededV1: true } }, "tphone1");
+  const firstLoadCards = await page.locator("#page-trip .tripstop").count();
+  cSt = await lsState();
+  let cAd = cSt.trips.tphone1;
+  eq("adoption: the phone trip is filled and no trip is added", Object.keys(cSt.trips).join(",") + " " + cAd.stops.map(x => x.id).join(","), "tphone1 home,carmel,home-return");
+  eq("…it keeps its id, name and vehicle", [cAd.id, JSON.stringify(cAd.name), cAd.vehicle.id].join(" "), 'tphone1 " Carmel " v-my');
+  eq("…takes the booking dates and the seed marker", [cAd.departDate, cAd.endDate, cAd.seed].join(" "), "2026-11-28 2026-11-30 carmel-2026");
+  ok("…keeps its own spend row", cAd.spend.entries.some(e => e.id === "e-hand" && e.amount === 12.5), JSON.stringify(cAd.spend.entries.map(e => e.id)));
+  eq("…and the adopted trip is the active one: three stop cards on first load", firstLoadCards, 3);
+  await page.evaluate(() => document.getElementById("nav-spend").click());
+  await page.waitForTimeout(250);
+  eq("…with one hotel row beside its own row", (await page.evaluate(() => T().spend.entries.map(e => e.id).sort().join(","))), "e-hand,exp-carmel-hotel");
+  await page.reload(); await page.waitForSelector("#page-trip.active");
+  cSt = await lsState();
+  eq("a second load adds no trip and no second hotel row", Object.keys(cSt.trips).join(",") + " " + hotelRows(cSt), "tphone1 1");
+  /* the marker alone (flag lost, as a merge could leave it) is enough to stop a second Carmel */
+  await page.evaluate(() => { const st = JSON.parse(localStorage.getItem("mileMarker_v1")); delete st.meta.carmelSeededV1; localStorage.setItem("mileMarker_v1", JSON.stringify(st)); });
+  await page.reload(); await page.waitForSelector("#page-trip.active");
+  cSt = await lsState();
+  eq("with the flag gone, the seed marker alone stops a second Carmel", Object.keys(cSt.trips).join(",") + " " + cSt.meta.carmelSeededV1, "tphone1 true");
+
+  /* adoption when the hotel was already typed in by hand: exactly one hotel row */
+  await bootWith({ trips: { tphone1: phoneTrip({ spend: { entries: [{ id: "e-hotel", amount: 768.52, cat: "hotel", note: "Carmel inn", day: 1, stopId: null, ts: 1, planned: false, billsLater: false }], dismissed: {} } }) },
+    meta: { touched: {}, stamped: true, sfSeededV1: true } }, "tphone1");
+  await page.evaluate(() => document.getElementById("nav-spend").click());
+  await page.waitForTimeout(250);
+  await page.reload(); await page.waitForSelector("#page-trip.active");
+  await page.evaluate(() => document.getElementById("nav-spend").click());
+  await page.waitForTimeout(250);
+  cSt = await lsState();
+  eq("adoption with a hand-typed hotel row leaves exactly one hotel row, the hand-typed one",
+    hotelRows(cSt) + " " + cSt.trips.tphone1.spend.entries.map(e => e.id).join(",") + " " + cSt.trips.tphone1.spend.dismissed["exp-carmel-hotel"], "1 e-hotel true");
+
+  /* never adopted: a "carmel" that has stops, and a "Carmel" that carries a stamp */
+  const withStops = phoneTrip({ id: "tstops", name: "carmel", stops: FIXTURE.stops });
+  await bootWith({ trips: { tstops: withStops, tstamp: phoneTrip({ id: "tstamp", name: "Carmel", log: { arrived: {}, arrivedAt: {}, rolled: { x: "2026-11-28T09:00" } } }) },
+    meta: { touched: {}, stamped: true, sfSeededV1: true } }, null);
+  cSt = await lsState();
+  eq('a trip named "carmel" that has stops is untouched', JSON.stringify([cSt.trips.tstops.stops, cSt.trips.tstops.seed, cSt.trips.tstops.departDate, cSt.trips.tstops.endDate, cSt.trips.tstops.expenses]),
+    JSON.stringify([FIXTURE.stops, undefined, "2026-11-28", "", []]));
+  eq("a stamped Carmel trip is not adopted either", cSt.trips.tstamp.stops.length + " " + cSt.trips.tstamp.seed, "0 undefined");
+  eq("…so carmel-2026 is created beside them, and nothing becomes active", Object.keys(cSt.trips).sort().join(",") + " " + (await page.evaluate(() => localStorage.getItem("mileMarkerActive"))), "carmel-2026,tstamp,tstops null");
+  ok("no console errors on the Carmel seed", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -1460,7 +1602,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v8 · build 2026-11-28");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v9 · build 2026-11-28");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

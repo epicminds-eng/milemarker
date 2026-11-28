@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v8 · build 2026-11-28</div>
+  <div class="appver" id="appVer">Mile Marker v9 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2542,6 +2542,77 @@
     return true;
   }
 
+  /* ---------- IMPORT: Carmel, Nov 28–30 2026 ----------
+     Baked in from the booking Chad sent (the phone has no Stops sheet until Build 4). Both ends are
+     city-level San Francisco: no street address, no detail line, no maps link to home. No confirmation
+     or itinerary numbers. Miles are estimates until a route is fetched: OSRM was unreachable at build. */
+  var CARMEL_TRIP_ID="carmel-2026";
+  function IMPORT_CARMEL(){
+    var tz="America/Los_Angeles";
+    return normalizeTrip({
+      id:CARMEL_TRIP_ID,
+      name:"Carmel",
+      status:"planning",
+      departDate:"2026-11-28",
+      endDate:"2026-11-30",
+      vehicle:{id:"v-my",type:"ev",name:"Model Y",kwhPerMi:0.27,epaWhMi:270},
+      types:[],
+      stops:[
+        {id:"home",name:"San Francisco, CA",short:"SF",lat:37.77,lng:-122.42,mi:0,miSrc:"manual",tz:tz},
+        {id:"carmel",name:"Carmel, CA",short:"Carmel",lat:36.54,lng:-121.91,mi:120,miSrc:"est",tz:tz,
+         overnight:true,nights:2,
+         hotel:"Carmel River Inn & Cottages · 26600 Oliver Rd",
+         detail:"Studio Cottage with Wet Bar · check-in 4 PM · check-out 11 AM",
+         mapsUrl:"https://maps.apple.com/?address=26600%20Oliver%20Rd%2C%20Carmel%2C%20CA"},
+        {id:"home-return",name:"San Francisco, CA",short:"Home",lat:37.77,lng:-122.42,mi:120,miSrc:"est",tz:tz}
+      ],
+      waypts:[],
+      charges:[],
+      expenses:[
+        {id:"exp-carmel-hotel",cat:"hotel",amount:768.52,note:"Carmel River Inn & Cottages · booked Orbitz",date:"2026-11-28"}
+      ],
+      spend:{entries:[],dismissed:{}},
+      log:{arrived:{},arrivedAt:{},rolled:{}},
+      ui:{},
+      stats:{},
+      seed:CARMEL_TRIP_ID
+    });
+  }
+  /* Boot, once per install (state.meta.carmelSeededV1 — the sfSeededV1 pattern, so a Carmel trip that
+     later leaves the state stays gone):
+       a. the seed is already here (id or seed marker): nothing to do;
+       b. a trip the phone made as "Carmel" with no stops and no stamps is ADOPTED — it keeps its id,
+          name, vehicle and spend rows and gains the stops, the hotel receipt, the dates and the marker;
+       c. otherwise carmel-2026 is created.
+     A trip that has stops is never touched, and the active trip never changes. */
+  function seedCarmel(){
+    if(state.meta.carmelSeededV1)return false;
+    var ids=Object.keys(state.trips),here=false,adopt=null;
+    ids.forEach(function(id){var t=state.trips[id];if(id===CARMEL_TRIP_ID||(t&&(t.id===CARMEL_TRIP_ID||t.seed===CARMEL_TRIP_ID)))here=true;});
+    if(!here){
+      ids.forEach(function(id){
+        var t=state.trips[id];if(adopt||!t)return;
+        if(String(t.name||"").trim().toLowerCase()!=="carmel"||(t.stops||[]).length)return;
+        var lg=t.log||{},stamped=false;
+        ["arrived","arrivedAt","rolled"].forEach(function(k){Object.keys(lg[k]||{}).forEach(function(x){if(lg[k][x])stamped=true;});});
+        if(!stamped)adopt=t;
+      });
+      var seed=IMPORT_CARMEL();
+      if(adopt){
+        normalizeTrip(adopt);
+        adopt.stops=seed.stops;
+        seed.expenses.forEach(function(x){if(!adopt.expenses.some(function(y){return y.id===x.id;}))adopt.expenses.push(x);});
+        adopt.departDate=seed.departDate;adopt.endDate=seed.endDate;
+        adopt.seed=CARMEL_TRIP_ID;
+        /* a hotel row typed by hand already covers the booking: the seeded receipt must not double it */
+        if(adopt.spend.entries.some(function(e){return e.cat==="hotel"&&!e.planned;}))adopt.spend.dismissed["exp-carmel-hotel"]=true;
+      }else state.trips[seed.id]=seed;
+    }
+    state.meta.carmelSeededV1=true;
+    saveSeed(state);
+    return true;
+  }
+
   /* ---------- TRIPS list: the launch screen ---------- */
   var STATUS_LABEL={planning:"Planning",live:"Live",done:"Done"},STATUS_RANK={live:0,planning:1,done:2};
   function tripSummary(t){   /* miles · days · actual spend, computed without touching the active-trip route model */
@@ -2864,6 +2935,7 @@
      "Restore the SF trip" at the bottom of the Trips list does the same thing on demand. */
   if(!Object.keys(state.trips).length&&!state.meta.sfSeededV1)seedSFTrip();
   else refreshSFSeed();   /* an SF trip built from an older revision is brought forward, never rebuilt */
+  seedCarmel();   /* once per install, after the SF pair so a fresh install still opens on the SF trip, before the first route build */
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){
