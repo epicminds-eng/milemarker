@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v9 · build 2026-11-28</div>
+  <div class="appver" id="appVer">Mile Marker v10 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -1304,17 +1304,22 @@
         inp.addEventListener("change",onDate);
         card.appendChild(dr);
       }
-      var row=el("div","check"+(arr?" on":""),'<span class="ring">✓</span><span><span class="ct">Arrived</span></span>');
-      row.setAttribute("role","checkbox");row.setAttribute("tabindex","0");row.setAttribute("aria-checked",arr?"true":"false");
-      var tog=function(){
-        var on=!t.log.arrived[s.id];t.log.arrived[s.id]=on;
-        if(on){if(!t.log.arrivedAt[s.id])t.log.arrivedAt[s.id]=localISO(new Date());}else delete t.log.arrivedAt[s.id];
-        save(state);refreshStatus();renderTripStops();updateTripMap();
-      };
-      row.addEventListener("click",tog);
-      row.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();tog();}});
-      card.appendChild(row);
-      if(i>0)card.appendChild(stampRow(s));
+      /* Arrived belongs to the stop you REACH, Rolling to the stop you LEAVE: the start has nothing to
+         arrive at, the last stop nothing to roll from. Display only — the stamps stay keyed as they were. */
+      if(i>0){
+        var row=el("div","check"+(arr?" on":""),'<span class="ring">✓</span><span><span class="ct">Arrived</span></span>');
+        row.setAttribute("role","checkbox");row.setAttribute("tabindex","0");row.setAttribute("aria-checked",arr?"true":"false");
+        var tog=function(){
+          var on=!t.log.arrived[s.id];t.log.arrived[s.id]=on;
+          if(on){if(!t.log.arrivedAt[s.id])t.log.arrivedAt[s.id]=localISO(new Date());}else delete t.log.arrivedAt[s.id];
+          save(state);refreshStatus();renderTripStops();updateTripMap();
+        };
+        row.addEventListener("click",tog);
+        row.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();tog();}});
+        card.appendChild(row);
+      }
+      var sr=stampRow(i>0?s:null,RT.stops[i+1]||null);
+      if(sr.childNodes.length)card.appendChild(sr);
       var btns=[];
       if(s.mapsUrl)btns.push('<a class="btn" href="'+esc(s.mapsUrl)+'">'+(s.hotel?"Hotel":(s.home?"Home":"Stop"))+' in Apple Maps</a>');
       if(s.chargerQuery)btns.push('<a class="btn" href="https://maps.apple.com/?q='+encodeURIComponent(s.chargerQuery)+'">Supercharger</a>');
@@ -1324,9 +1329,12 @@
     });
     renderStats();
   }
-  function stampRow(s){
-    var t=T(),r=el("div","rollrow"),ro=t.log.rolled[s.id],ar=t.log.arrivedAt[s.id];
-    function chip(label,iso,key){
+  /* One card's stamps: the Arrived time of the stop it shows (here), then Rolling / Rolled for the leg
+     that LEAVES it. That leg's stamp is stored under the stop it reaches (log.rolled[next.id]), exactly
+     as before v10 — only the card it is drawn on moved. here is null on the start card, next on the last. */
+  function stampRow(here,next){
+    var t=T(),r=el("div","rollrow"),ro=next?t.log.rolled[next.id]:null,ar=here?t.log.arrivedAt[here.id]:null;
+    function chip(label,iso,key,s){
       var d=parseLocalISO(iso),b=el("button","chipbtn",esc(label)+" "+(d?esc(fmtTime(d)):"?"));b.type="button";b.setAttribute("aria-label",label+" time, tap to edit");
       b.addEventListener("click",function(){
         var ed=el("span","stampEd",'<input type="time" aria-label="'+label+' time"><button class="btn go" type="button">Save</button><button class="btn" type="button">Clear</button>');
@@ -1336,9 +1344,11 @@
       });
       return b;
     }
-    if(ro)r.appendChild(chip("Rolled",ro,"rolled"));
-    else{var rb=el("button","btn","Rolling");rb.type="button";rb.addEventListener("click",function(){t.log.rolled[s.id]=localISO(new Date());save(state);refreshStatus();renderTripStops();});r.appendChild(rb);}
-    if(ar)r.appendChild(chip("Arrived",ar,"arrivedAt"));
+    if(ar)r.appendChild(chip("Arrived",ar,"arrivedAt",here));
+    if(next){
+      if(ro)r.appendChild(chip("Rolled",ro,"rolled",next));
+      else{var rb=el("button","btn","Rolling");rb.type="button";rb.addEventListener("click",function(){t.log.rolled[next.id]=localISO(new Date());save(state);refreshStatus();renderTripStops();});r.appendChild(rb);}
+    }
     return r;
   }
 

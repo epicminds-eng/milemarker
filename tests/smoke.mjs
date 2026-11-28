@@ -147,10 +147,13 @@ const REST = {
    with the page clock pinned and the page zone UTC, and collects the stored trip JSON plus the rendered
    text of Trip, Stats and Spend. SF_PIN is the sha256 of that capture taken from the unmodified v7 app
    (2ef588a) before Build v8 touched anything. Re-pin only in a build that MEANS to change what sf-2026
-   stores or shows, and say so in HANDOFF. */
+   stores or shows, and say so in HANDOFF.
+   v10 re-pinned the two Trip parts only (Rolling moved to the card being left; the start card lost its
+   Arrived row). The stored JSON, Stats and Spend parts are still v7's, and the suite says so separately. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "f0d1fc1c72624fd1bb66da35fd13248f4f69fa4d4b68a4e07bebd17758bf240d";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "ab0ef57dc909", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "7902894c0ae6", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
+const SF_PIN = "87022df17b79623352ccd09270d8849133a3b79853b5802be8f6cd1218a67a4c";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "efe246006689", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "9231076d8224", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
+const SF_V7_PARTS = {"w390.active": "7219c6240efb", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};   /* untouched since the v7 capture */
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
   const out = {};
@@ -1590,19 +1593,88 @@ const run = async () => {
   eq("…so carmel-2026 is created beside them, and nothing becomes active", Object.keys(cSt.trips).sort().join(",") + " " + (await page.evaluate(() => localStorage.getItem("mileMarkerActive"))), "carmel-2026,tstamp,tstops null");
   ok("no console errors on the Carmel seed", errors.length === 0, errors.join(" | "));
 
+  /* ---- (v) Rolling on the stop you leave, Arrived on the stop you reach (v10) ----
+     Display only: log.rolled stays keyed by the stop the leg REACHES, so a stamp made before v10 shows
+     on the card being left with no migration. */
+  console.log("\n(v) Rolling leaves, Arrived reaches");
+  errors.length = 0;
+  await bootWith(null, null);
+  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log.rolled = { carmel: "2026-11-28T12:57" }; save(state); renderTripStops(); });
+  const stopCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
+    stop: c.getAttribute("data-stop"), arrivedRow: c.querySelectorAll(".check").length, wheels: c.querySelectorAll(".daterow").length,
+    rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | ") })));
+  const rolledLog = () => page.evaluate(() => JSON.stringify(T().log.rolled, Object.keys(T().log.rolled).sort()));
+  const cardOf = id => page.locator('#page-trip .tripstop[data-stop="' + id + '"]');
+  let sc = await stopCards();
+  eq("start card (of home, carmel, home-return): the first leg's stamp reads Rolled 12:57 PM here, with Wheels up and no Arrived row",
+    [sc.map(c => c.stop).join(","), sc[0].stamps, sc[0].wheels, sc[0].arrivedRow].join(" / "), "home,carmel,home-return / Rolled 12:57 PM / 1 / 0");
+  eq("Carmel card: Arrived, then the Rolling button for the drive home", [sc[1].arrivedRow, sc[1].stamps].join(" / "), "1 / Rolling");
+  eq("last card: Arrived only, no Rolling and no stamp row", [sc[2].arrivedRow, sc[2].rows, sc[2].stamps].join(" / "), "1 / 0 / ");
+  eq("the stamp still feeds Day 1's stats from its old key", await page.evaluate(() => { const r = dayStats(1); return (r && r.rolled ? fmtTime(r.rolled) : "none") + " " + Object.keys(T().log.rolled).join(","); }), "12:57 PM carmel");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => document.querySelector("#page-trip .tripstop").scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-9-rolling-carmel.png`);
+    await noTilde(`${w} Carmel stops with a Rolled stamp`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* tapping Rolling on the Carmel card stamps the leg home under the stop it reaches — the pre-v10 key */
+  await cardOf("carmel").locator(".rollrow button.btn", { hasText: "Rolling" }).click();
+  sc = await stopCards();
+  const afterTap = JSON.parse(await rolledLog());
+  eq("Rolling tapped on the Carmel card writes log.rolled[home-return] and nothing else", Object.keys(afterTap).join(",") + " " + afterTap.carmel, "carmel,home-return 2026-11-28T12:57");
+  ok("…and the pill appears on the Carmel card, not on the last card", /^Rolled \d/.test(sc[1].stamps) && sc[2].stamps === "", JSON.stringify(sc.map(c => c.stamps)));
+  /* editing that pill on the Carmel card edits the same key */
+  await cardOf("carmel").locator(".chipbtn", { hasText: "Rolled" }).click();
+  await cardOf("carmel").locator(".stampEd input").fill("13:05");
+  await cardOf("carmel").locator(".stampEd .btn.go").click();
+  const afterEdit = JSON.parse(await rolledLog());
+  eq("editing the pill on the Carmel card rewrites log.rolled[home-return] only", [afterEdit["home-return"].slice(11), afterEdit.carmel].join(" "), "13:05 2026-11-28T12:57");
+  /* Arrived on the Carmel card: its time sits ahead of the Rolled pill */
+  await cardOf("carmel").locator(".check").click();
+  sc = await stopCards();
+  ok("Carmel arrived: the Arrived time, then the Rolled pill, on the Carmel card", /^Arrived \d+:\d\d [AP]M \| Rolled 1:05 PM$/.test(sc[1].stamps), sc[1].stamps);
+  eq("…stored under the stop reached", await page.evaluate(() => Object.keys(T().log.arrivedAt).join(",") + " " + !!T().log.arrived.carmel), "carmel true");
+  /* clearing the start card's pill clears the first leg's stamp; Rolling there writes it back under carmel */
+  await cardOf("home").locator(".chipbtn", { hasText: "Rolled" }).click();
+  await cardOf("home").locator(".stampEd .btn").nth(1).click();
+  sc = await stopCards();
+  eq("Clear on the start card removes log.rolled[carmel] and the Rolling button returns there", Object.keys(JSON.parse(await rolledLog())).join(",") + " / " + sc[0].stamps, "home-return / Rolling");
+  await cardOf("home").locator(".rollrow button.btn", { hasText: "Rolling" }).click();
+  sc = await stopCards();
+  ok("Rolling tapped on the start card writes log.rolled[carmel], never a key for the start", Object.keys(JSON.parse(await rolledLog())).join(",") === "carmel,home-return" && /^Rolled \d/.test(sc[0].stamps), (await rolledLog()) + " " + sc[0].stamps);
+  /* a start stop that carries old Arrived data still shows no Arrived row and no Arrived time */
+  await page.evaluate(() => { const t = T(); t.log.arrived.home = true; t.log.arrivedAt.home = "2026-11-28T09:00"; renderTripStops(); });
+  sc = await stopCards();
+  ok("a start stop with stored Arrived data still shows neither the row nor the time", sc[0].arrivedRow === 0 && !/Arrived/.test(sc[0].stamps), JSON.stringify(sc[0]));
+  /* last stop arrived: its Arrived time, still no Rolling */
+  await cardOf("home-return").locator(".check").click();
+  sc = await stopCards();
+  ok("last stop arrived: its Arrived time and nothing else", /^Arrived \d+:\d\d [AP]M$/.test(sc[2].stamps), sc[2].stamps);
+  /* the finished SF trip: Rolling sits on every card but the last */
+  await page.evaluate(() => openTrip("sf-2026"));
+  await page.waitForTimeout(200);
+  sc = await stopCards();
+  eq("sf-2026: Rolling on the first six cards, Arrived 9:11 AM alone on the last, no Arrived row on the start",
+    sc.map(c => c.stamps).join(" ; ") + " / " + sc.map(c => c.arrivedRow).join(""), "Rolling ; Rolling ; Rolling ; Rolling ; Rolling ; Rolling ; Arrived 9:11 AM / 0111111");
+  ok("no console errors on the stamp rows", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
   const sfParts = {};
   Object.entries(JSON.parse(sfCap)).forEach(([w, o]) => Object.entries(o).forEach(([k, v]) => { sfParts[w + "." + k] = sha256(String(v)).slice(0, 12); }));
   const sfDiff = Object.keys(SF_PIN_PARTS).filter(k => SF_PIN_PARTS[k] !== sfParts[k]);
+  const v7Diff = Object.keys(SF_V7_PARTS).filter(k => SF_V7_PARTS[k] !== sfParts[k]);
+  eq("sf-2026: the stored trip JSON and the rendered Stats and Spend text are still v7's, byte for byte", v7Diff.join(", "), "");
   ok("sf-2026: stored trip JSON and rendered Trip, Stats and Spend at 390 and 1194 equal the pinned capture",
     sha256(sfCap) === SF_PIN, "changed: " + (sfDiff.join(", ") || "none of the parts — the capture shape itself"));
 
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v9 · build 2026-11-28");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v10 · build 2026-11-28");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
