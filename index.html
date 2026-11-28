@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v10 · build 2026-11-28</div>
+  <div class="appver" id="appVer">Mile Marker v11 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2555,8 +2555,29 @@
   /* ---------- IMPORT: Carmel, Nov 28–30 2026 ----------
      Baked in from the booking Chad sent (the phone has no Stops sheet until Build 4). Both ends are
      city-level San Francisco: no street address, no detail line, no maps link to home. No confirmation
-     or itinerary numbers. Miles are estimates until a route is fetched: OSRM was unreachable at build. */
+     or itinerary numbers. The two legs carry a road line and road miles (v11): OSRM, fetched by Claude
+     chat on 2026-11-28 and simplified — US-101 → CA-156 → CA-1 via Gilroy, 123 mi each way. Points are
+     [lat,lng]; both lines start and end on the highway, not at a door. */
   var CARMEL_TRIP_ID="carmel-2026";
+  var CARMEL_MI=123;
+  var CARMEL_ROUTE_DOWN=[
+    [37.7676,-122.4055],[37.7378,-122.4080],[37.6793,-122.3886],[37.6542,-122.4071],[37.6124,-122.3956],[37.5884,-122.3586],
+    [37.5855,-122.3301],[37.4987,-122.2389],[37.4820,-122.1780],[37.4520,-122.1267],[37.4135,-122.0821],[37.3578,-121.8706],
+    [37.2972,-121.8113],[37.2581,-121.7975],[37.1867,-121.6878],[37.1376,-121.6378],[37.0979,-121.6046],[37.0237,-121.5631],
+    [36.9259,-121.5473],[36.8809,-121.5627],[36.8621,-121.5797],[36.8634,-121.6176],[36.8553,-121.6327],[36.8205,-121.6309],
+    [36.8001,-121.6636],[36.7893,-121.6695],[36.7679,-121.7452],[36.7523,-121.7666],[36.6917,-121.8079],[36.6468,-121.8161],
+    [36.5958,-121.8676],[36.5747,-121.9125]];
+  var CARMEL_ROUTE_BACK=[
+    [36.5747,-121.9123],[36.5956,-121.8675],[36.6467,-121.8158],[36.6913,-121.8077],[36.7494,-121.7681],[36.7677,-121.7452],
+    [36.7888,-121.6664],[36.7997,-121.6638],[36.8200,-121.6308],[36.8550,-121.6329],[36.8628,-121.6167],[36.8617,-121.5795],
+    [36.8807,-121.5625],[36.9274,-121.5469],[37.0237,-121.5631],[37.0980,-121.6043],[37.1377,-121.6375],[37.1864,-121.6868],
+    [37.2585,-121.7975],[37.2976,-121.8113],[37.3579,-121.8704],[37.4136,-122.0817],[37.4520,-122.1264],[37.4820,-122.1773],
+    [37.4988,-122.2387],[37.5856,-122.3300],[37.5885,-122.3583],[37.6125,-122.3954],[37.6542,-122.4069],[37.6792,-122.3884],
+    [37.7379,-122.4079],[37.7675,-122.4052]];
+  function carmelRoute(id){   /* a fresh copy each time: a seeded trip never shares its points with the constant */
+    var r=id==="carmel"?CARMEL_ROUTE_DOWN:(id==="home-return"?CARMEL_ROUTE_BACK:null);
+    return r?r.map(function(p){return [p[0],p[1]];}):null;
+  }
   function IMPORT_CARMEL(){
     var tz="America/Los_Angeles";
     return normalizeTrip({
@@ -2569,12 +2590,13 @@
       types:[],
       stops:[
         {id:"home",name:"San Francisco, CA",short:"SF",lat:37.77,lng:-122.42,mi:0,miSrc:"manual",tz:tz},
-        {id:"carmel",name:"Carmel, CA",short:"Carmel",lat:36.54,lng:-121.91,mi:120,miSrc:"est",tz:tz,
-         overnight:true,nights:2,
+        {id:"carmel",name:"Carmel, CA",short:"Carmel",lat:36.54,lng:-121.91,mi:CARMEL_MI,miSrc:"osrm",tz:tz,
+         route:carmelRoute("carmel"),overnight:true,nights:2,
          hotel:"Carmel River Inn & Cottages · 26600 Oliver Rd",
          detail:"Studio Cottage with Wet Bar · check-in 4 PM · check-out 11 AM",
          mapsUrl:"https://maps.apple.com/?address=26600%20Oliver%20Rd%2C%20Carmel%2C%20CA"},
-        {id:"home-return",name:"San Francisco, CA",short:"Home",lat:37.77,lng:-122.42,mi:120,miSrc:"est",tz:tz}
+        {id:"home-return",name:"San Francisco, CA",short:"Home",lat:37.77,lng:-122.42,mi:CARMEL_MI,miSrc:"osrm",tz:tz,
+         route:carmelRoute("home-return")}
       ],
       waypts:[],
       charges:[],
@@ -2619,6 +2641,25 @@
       }else state.trips[seed.id]=seed;
     }
     state.meta.carmelSeededV1=true;
+    saveSeed(state);
+    return true;
+  }
+  /* v11, once per install (state.meta.carmelRouteV1): a Carmel trip seeded by v9 or v10 has 120-mile
+     estimates and no road line. Give its two legs the route where the stop has none, and the road
+     miles only where the miles are still the seed's estimate — a hand edit is never overwritten.
+     Nothing else on the trip is touched: no stamps, log, spend, expenses, dates or active trip. */
+  function patchCarmelRoute(){
+    if(state.meta.carmelRouteV1)return false;
+    Object.keys(state.trips).forEach(function(id){
+      var t=state.trips[id];
+      if(!t||!(id===CARMEL_TRIP_ID||t.id===CARMEL_TRIP_ID||t.seed===CARMEL_TRIP_ID))return;
+      (t.stops||[]).forEach(function(s){
+        var r=carmelRoute(s.id);if(!r)return;
+        if(!Array.isArray(s.route)||!s.route.length)s.route=r;
+        if(s.miSrc==="est"){s.mi=CARMEL_MI;s.miSrc="osrm";}
+      });
+    });
+    state.meta.carmelRouteV1=true;
     saveSeed(state);
     return true;
   }
@@ -2946,6 +2987,7 @@
   if(!Object.keys(state.trips).length&&!state.meta.sfSeededV1)seedSFTrip();
   else refreshSFSeed();   /* an SF trip built from an older revision is brought forward, never rebuilt */
   seedCarmel();   /* once per install, after the SF pair so a fresh install still opens on the SF trip, before the first route build */
+  patchCarmelRoute();   /* once per install, after the seed: a Carmel trip seeded before v11 gains its road line and road miles */
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){

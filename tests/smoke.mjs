@@ -1488,14 +1488,14 @@ const run = async () => {
       ids: T().stops.map(x => x.id).join(","), src: T().stops.slice(1).map(x => x.miSrc + ":" + x.mi).join(","), marker: T().seed,
       cards: document.querySelectorAll("#page-trip .tripstop").length, badges: [...document.querySelectorAll("#page-trip .tripstop .sptag")].map(b => b.textContent).join(","),
       day2: stopForDay(2).id, rest2: isRestDay(2), tz: T().stops.map(x => x.tz).join(","),
-      homes: seed.stops.filter(x => /^home/.test(x.id)).map(x => [x.name, !!x.mapsUrl, !!x.detail, !!x.hotel, !!x.route].join("/")).join(" "),
+      homes: seed.stops.filter(x => /^home/.test(x.id)).map(x => [x.name, !!x.mapsUrl, !!x.detail, !!x.hotel].join("/")).join(" "),
       reuse: seed.stops.some(x => x.lat === sfHome.lat || x.lng === sfHome.lng), json: JSON.stringify(seed) };
   });
   eq("seeded trip: two legs, three days, total = the sum of its legs", cSeed.legs + " / " + cSeed.days + " / " + cSeed.total, "2 / 3 / " + cSeed.sum);
   eq("…stops home → carmel → home-return, all Pacific time", cSeed.ids + " " + cSeed.tz, "home,carmel,home-return America/Los_Angeles,America/Los_Angeles,America/Los_Angeles");
-  eq("…both legs are 120 estimated miles with the est. badge", cSeed.src + " " + cSeed.badges, "est:120,est:120 est.,est.");
+  eq("…both legs are 123 road miles with the road badge (v11)", cSeed.src + " " + cSeed.badges, "osrm:123,osrm:123 road,road");
   eq("…three stop cards, and Day 2 is a rest day at Carmel", cSeed.cards + " " + cSeed.day2 + " " + cSeed.rest2, "3 carmel true");
-  eq("…both home stops are city-level only: no maps link, detail, hotel or route", cSeed.homes, "San Francisco, CA/false/false/false/false San Francisco, CA/false/false/false/false");
+  eq("…both home stops are city-level only: no maps link, detail or hotel", cSeed.homes, "San Francisco, CA/false/false/false San Francisco, CA/false/false/false");
   ok("…and do not reuse IMPORT_SF's San Francisco coordinates", cSeed.reuse === false);
   ok("no tilde, no long number and no confirmation wording in any IMPORT_CARMEL string", cSeed.json.indexOf("~") < 0 && !/\d{7,}/.test(cSeed.json) && !/confirm|itinerary/i.test(cSeed.json), cSeed.json.slice(0, 80));
   const hotelRow = async () => {
@@ -1539,7 +1539,7 @@ const run = async () => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   const carmelCard = (await page.locator(".trcard").filter({ hasText: "Carmel" }).innerText()).replace(/\n/g, " · ");
-  ok("Trips card: Carmel · Nov 28 – Nov 30, 2026 · 240 mi · 3 days", /Nov 28 – Nov 30, 2026/.test(carmelCard) && /240 mi · 3 days/.test(carmelCard), carmelCard);
+  ok("Trips card: Carmel · Nov 28 – Nov 30, 2026 · 246 mi · 3 days", /Nov 28 – Nov 30, 2026/.test(carmelCard) && /246 mi · 3 days/.test(carmelCard), carmelCard);
 
   /* a Carmel trip that leaves the state stays gone */
   await page.evaluate(() => { const st = JSON.parse(localStorage.getItem("mileMarker_v1")); delete st.trips["carmel-2026"]; localStorage.setItem("mileMarker_v1", JSON.stringify(st)); localStorage.setItem("mileMarkerActive", "sf-2026"); });
@@ -1660,6 +1660,77 @@ const run = async () => {
     sc.map(c => c.stamps).join(" ; ") + " / " + sc.map(c => c.arrivedRow).join(""), "Rolling ; Rolling ; Rolling ; Rolling ; Rolling ; Rolling ; Arrived 9:11 AM / 0111111");
   ok("no console errors on the stamp rows", errors.length === 0, errors.join(" | "));
 
+  /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
+  console.log("\n(w) Carmel road line and road miles");
+  errors.length = 0;
+  /* the trip as v9/v10 left it on the phone: adopted (own id, seed marker), 120-mile estimates, no route, a rolled stamp */
+  const preV11 = over => page.evaluate(over => {
+    const t = IMPORT_CARMEL();
+    t.id = "tphone1";
+    t.stops.forEach(x => { delete x.route; if (x.id !== "home") { x.mi = 120; x.miSrc = "est"; } });
+    t.log.rolled = { carmel: "2026-11-28T12:57" };
+    t.status = "live";
+    (over || []).forEach(([id, k, v]) => { t.stops.find(x => x.id === id)[k] = v; });
+    return t;
+  }, over);
+  const tripJSON = id => page.evaluate(id => JSON.stringify(JSON.parse(localStorage.getItem("mileMarker_v1")).trips[id]), id);
+  const legs = t => t.stops.slice(1).map(x => [x.id, x.mi, x.miSrc, (x.route || []).length].join(":")).join(" ");
+  const SEEDED = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true };
+  let phone = await preV11();
+  const phoneBefore = JSON.parse(JSON.stringify(phone));
+  await bootWith({ trips: { tphone1: phone }, meta: SEEDED }, "tphone1");
+  await page.waitForTimeout(250);
+  let wSt = await lsState(), wT = wSt.trips.tphone1;
+  const want = await page.evaluate(() => ({ down: JSON.stringify(CARMEL_ROUTE_DOWN), back: JSON.stringify(CARMEL_ROUTE_BACK), mi: CARMEL_MI }));
+  eq("a trip seeded before v11 gains both routes and 123 road miles each way", legs(wT), "carmel:123:osrm:32 home-return:123:osrm:32");
+  ok("…the routes are the seed's two lines, down and back", JSON.stringify(wT.stops[1].route) === want.down && JSON.stringify(wT.stops[2].route) === want.back);
+  eq("…the trip total reads 246", await page.evaluate(() => RT.TOTAL + " " + document.getElementById("tripProg").innerText.includes("246 mi")), "246 true");
+  eq("…its rolled stamp, log, expenses, dates, name, id and seed marker are untouched",
+    JSON.stringify([wT.log, wT.expenses, wT.departDate, wT.endDate, wT.name, wT.id, wT.seed, wT.status, wT.stops[0]]),
+    JSON.stringify([phoneBefore.log, phoneBefore.expenses, phoneBefore.departDate, phoneBefore.endDate, phoneBefore.name, phoneBefore.id, phoneBefore.seed, phoneBefore.status, phoneBefore.stops[0]]));
+  const keepKeys = x => { const o = { ...x }; delete o.route; delete o.mi; delete o.miSrc; return JSON.stringify(o); };
+  eq("…and nothing else on the two patched stops changed", keepKeys(wT.stops[1]) + keepKeys(wT.stops[2]), keepKeys(phoneBefore.stops[1]) + keepKeys(phoneBefore.stops[2]));
+  eq("…the active trip is still the phone's trip and the patch is recorded", (await page.evaluate(() => localStorage.getItem("mileMarkerActive"))) + " " + wSt.meta.carmelRouteV1, "tphone1 true");
+  const afterFirst = await tripJSON("tphone1");
+  await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
+  ok("a second load changes nothing on the trip", (await tripJSON("tphone1")) === afterFirst);
+  /* a hand-edited mile value and an existing route both survive; the estimate beside them is still replaced */
+  phone = await preV11([["carmel", "mi", 131], ["carmel", "miSrc", "manual"], ["home-return", "route", [[36.9, -121.9], [37.3, -122.0]]]]);
+  await bootWith({ trips: { tphone1: phone }, meta: SEEDED }, "tphone1");
+  wT = (await lsState()).trips.tphone1;
+  eq("a hand-edited mile value survives the patch and still gains its route", legs(wT).split(" ")[0], "carmel:131:manual:32");
+  eq("a stop that already has a route keeps it, and its estimate becomes road miles", legs(wT).split(" ")[1] + " " + JSON.stringify(wT.stops[2].route), "home-return:123:osrm:2 [[36.9,-121.9],[37.3,-122]]");
+  /* the patch runs once: with the flag set an old-shaped trip is left alone */
+  phone = await preV11();
+  await bootWith({ trips: { tphone1: phone }, meta: { ...SEEDED, carmelRouteV1: true } }, "tphone1");
+  eq("with the flag set the patch does not run again", legs((await lsState()).trips.tphone1), "carmel:120:est:0 home-return:120:est:0");
+  /* only the seeded Carmel trip: a trip of the user's own with a stop called "carmel" is not patched */
+  phone = await preV11();
+  delete phone.seed; phone.id = "tmine"; phone.name = "Big Sur";
+  await bootWith({ trips: { tmine: phone }, meta: SEEDED }, "tmine");
+  wSt = await lsState();
+  eq("a trip without the seed marker is not patched, and the flag is still set", legs(wSt.trips.tmine) + " " + wSt.meta.carmelRouteV1, "carmel:120:est:0 home-return:120:est:0 true");
+  /* a fresh install gets it all from the seed */
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.waitForTimeout(300);
+  wSt = await lsState();
+  const fresh = await page.evaluate(() => ({ total: RT.TOTAL, wp: RT.WP.length, perLeg: [RT.STOPW[1] - RT.STOPW[0] - 1, RT.STOPW[2] - RT.STOPW[1] - 1].join(","),
+    badges: [...document.querySelectorAll("#page-trip .tripstop .sptag")].map(b => b.textContent).join(","), own: T().stops[1].route !== CARMEL_ROUTE_DOWN,
+    head: document.getElementById("page-trip").innerText.includes("246 mi") }));
+  eq("fresh install: Carmel shows 246 road miles with the road badge and the patch flag set", [fresh.total, fresh.head, fresh.badges, wSt.meta.carmelRouteV1].join(" "), "246 true road,road true");
+  ok("…and each leg draws a road line of more than two points", fresh.perLeg.split(",").every(n => +n > 2) && fresh.wp > 40, fresh.perLeg + " / " + fresh.wp);
+  eq("…stored on the trip: 32 points a leg, copied from the seed", legs(wSt.trips["carmel-2026"]) + " " + fresh.own, "carmel:123:osrm:32 home-return:123:osrm:32 true");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => { document.getElementById("scroll").scrollTop = 0; });
+    await page.waitForTimeout(500);
+    await shot(page, `w${w}-10-carmel-road.png`);
+    await noTilde(`${w} Carmel with its road line`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  ok("no console errors on the Carmel road line", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -1674,7 +1745,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v10 · build 2026-11-28");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v11 · build 2026-11-28");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
