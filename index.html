@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v13 · build 2026-11-28</div>
+  <div class="appver" id="appVer">Mile Marker v14 · build 2026-11-28</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2639,6 +2639,15 @@
     {id:"chg-001", name:"Gilroy, CA – Arroyo Cir", addr:"8155 Arroyo Cir, Gilroy, CA 95020", lat:37.026, lng:-121.564, date:"2026-11-28", time:"14:49", kwh:40.64, rate:0.49, cost:19.91, min:23}
   ];
   function carmelCharges(){return JSON.parse(JSON.stringify(CARMEL_CHARGES));}   /* fresh copies: a trip never shares a row with the list */
+  /* Receipts on the Carmel trip: ONE LINE PER RECEIPT, in the shape of IMPORT_SF's expenses. Ids are
+     never reused or renumbered. A new line reaches a fresh install through IMPORT_CARMEL and a trip
+     that is already seeded through syncCarmelExpenses(); an amount changed here later (a pending card
+     charge that posts with its tip) is carried to the row with that id. No card numbers, ever. */
+  var CARMEL_EXPENSES=[
+    {id:"exp-carmel-hotel",cat:"hotel",amount:768.52,note:"Carmel River Inn & Cottages · booked Orbitz",date:"2026-11-28"},
+    {id:"exp-carmel-dinner-1128",cat:"food",amount:174.49,note:"Nicolas · dinner",date:"2026-11-28"}
+  ];
+  function carmelExpenses(){return JSON.parse(JSON.stringify(CARMEL_EXPENSES));}
   function isCarmelSeed(id,t){return !!t&&(id===CARMEL_TRIP_ID||t.id===CARMEL_TRIP_ID||t.seed===CARMEL_TRIP_ID);}
   function IMPORT_CARMEL(){
     var tz="America/Los_Angeles";
@@ -2662,9 +2671,7 @@
       ],
       waypts:[],
       charges:carmelCharges(),
-      expenses:[
-        {id:"exp-carmel-hotel",cat:"hotel",amount:768.52,note:"Carmel River Inn & Cottages · booked Orbitz",date:"2026-11-28"}
-      ],
+      expenses:carmelExpenses(),
       spend:{entries:[],dismissed:{}},
       log:{arrived:{},arrivedAt:{},rolled:{}},
       ui:{},
@@ -2742,6 +2749,38 @@
     });
     if(added)saveSeed(state);
     return added;
+  }
+  /* Every boot: a seeded Carmel trip gains any receipt in CARMEL_EXPENSES whose id it does not hold.
+     Idempotent by id. Three rules beyond "add what is missing":
+       - a receipt already on the trip whose listed amount has since changed takes the new amount, on the
+         receipt and on its Spend row (unless that Spend row was edited by hand: auto === false);
+       - a missing receipt that a hand-typed Spend row already covers (same category, same amount, same
+         trip day, not planned, not seeded) is added dismissed, so Spend never shows it twice — the v9
+         hotel rule, for every receipt;
+       - a receipt the user deleted from Spend stays deleted (its id is still on the trip).
+     Nothing else is written: no stamps, charges, miles, routes, dates or active trip. Spend picks a new
+     receipt up the way it picks up every receipt (seedExpenses). */
+  function syncCarmelExpenses(){
+    var changed=0;
+    Object.keys(state.trips).forEach(function(id){
+      var t=state.trips[id];if(!isCarmelSeed(id,t))return;
+      normalizeTrip(t);
+      carmelExpenses().forEach(function(x){
+        var have=null;t.expenses.forEach(function(y){if(y.id===x.id)have=y;});
+        if(have){
+          if(have.amount!==x.amount){
+            have.amount=x.amount;changed++;
+            t.spend.entries.forEach(function(e){if(e.id===x.id&&e.auto!==false)e.amount=x.amount;});
+          }
+          return;
+        }
+        var n=isYMD(t.departDate)?Math.round((parseYMD(x.date)-parseYMD(t.departDate))/86400000):null,day=n===null?null:(n<0?0:n+1);
+        if(t.spend.entries.some(function(e){return !e.planned&&e.auto!==true&&e.id!==x.id&&e.cat===x.cat&&e.day===day&&Math.abs(e.amount-x.amount)<0.005;}))t.spend.dismissed[x.id]=true;
+        t.expenses.push(x);changed++;
+      });
+    });
+    if(changed)saveSeed(state);
+    return changed;
   }
 
   /* ---------- TRIPS list: the launch screen ---------- */
@@ -3069,6 +3108,7 @@
   seedCarmel();   /* once per install, after the SF pair so a fresh install still opens on the SF trip, before the first route build */
   patchCarmelRoute();   /* once per install, after the seed: a Carmel trip seeded before v11 gains its road line and road miles */
   syncCarmelCharges();   /* every boot, after the seed: sessions added to CARMEL_CHARGES since this trip was seeded */
+  syncCarmelExpenses();   /* every boot: receipts added to CARMEL_EXPENSES, or re-priced there, since this trip was seeded */
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){
