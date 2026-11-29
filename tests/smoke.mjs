@@ -1560,7 +1560,7 @@ const run = async () => {
   eq("…and the adopted trip is the active one: three stop cards on first load", firstLoadCards, 3);
   await page.evaluate(() => document.getElementById("nav-spend").click());
   await page.waitForTimeout(250);
-  eq("…with the seeded receipts beside its own row", (await page.evaluate(() => T().spend.entries.filter(e => e.cat !== "charging").map(e => e.id).sort().join(","))), "e-hand,exp-carmel-dinner-1128,exp-carmel-hotel");
+  eq("…with the seeded hotel receipt beside its own row", (await page.evaluate(() => T().spend.entries.filter(e => e.id === "exp-carmel-hotel" || !/^(exp-carmel-|chg-)/.test(e.id)).map(e => e.id).sort().join(","))), "e-hand,exp-carmel-hotel");
   await page.reload(); await page.waitForSelector("#page-trip.active");
   cSt = await lsState();
   eq("a second load adds no trip and no second hotel row", Object.keys(cSt.trips).join(",") + " " + hotelRows(cSt), "tphone1 1");
@@ -1580,7 +1580,7 @@ const run = async () => {
   await page.waitForTimeout(250);
   cSt = await lsState();
   eq("adoption with a hand-typed hotel row leaves exactly one hotel row, the hand-typed one",
-    hotelRows(cSt) + " " + cSt.trips.tphone1.spend.entries.filter(e => e.cat !== "charging").map(e => e.id).join(",") + " " + cSt.trips.tphone1.spend.dismissed["exp-carmel-hotel"], "1 e-hotel,exp-carmel-dinner-1128 true");
+    hotelRows(cSt) + " " + cSt.trips.tphone1.spend.entries.filter(e => e.cat === "hotel" || !/^(exp-carmel-|chg-)/.test(e.id)).map(e => e.id).join(",") + " " + cSt.trips.tphone1.spend.dismissed["exp-carmel-hotel"], "1 e-hotel true");
 
   /* never adopted: a "carmel" that has stops, and a "Carmel" that carries a stamp */
   const withStops = phoneTrip({ id: "tstops", name: "carmel", stops: FIXTURE.stops });
@@ -1889,7 +1889,7 @@ const run = async () => {
       tripCost: ts.cost, tripKwh: ts.kwh, days: ts.days.map(r => r.d).join(","),
       row: document.querySelector("#chgRow .chgh").innerText.replace(/\s+/g, " ").trim(), tile: tiles.find(x => /Charging/.test(x)) || "", pos: Math.round(routePos()),
       prog: document.getElementById("tripProg").innerText.replace(/\s+/g, " "),
-      spend: rows.map(e => [e.id, e.amount, e.day, e.stopId, e.kwh, e.planned].join(":")).join(" | "), allRows: T().spend.entries.map(e => e.id).sort().join(","),
+      spend: rows.map(e => [e.id, e.amount, e.day, e.stopId, e.kwh, e.planned].join(":")).join(" | "), allRows: T().spend.entries.filter(e => e.cat === "charging" || !/^exp-carmel-/.test(e.id)).map(e => e.id).sort().join(","),
       day1: document.querySelector('#spendDays .spday[data-day="1"] .dayh b').textContent };
     document.getElementById("nav-trip").click();
     return out;
@@ -1899,7 +1899,7 @@ const run = async () => {
   eq("…the trip totals are that one session", y1.tripCost + " " + y1.tripKwh, "19.91 40.64");
   ok("…the charging row reads 1 stop · 40.6 kWh · $19.91", /Charging · 1 stop · 40\.6 kWh · \$19\.91/.test(y1.row), y1.row);
   ok("…the Trip progress tile reads 23m over 1 stop", /23m/.test(y1.tile) && /1 stop/.test(y1.tile), y1.tile);
-  eq("Spend: one charging row from the session, on Day 1 at Carmel, and no separate spend row beside it", y1.spend + " / " + y1.allRows, "chg-001:19.91:1:carmel:40.64:false / chg-001,exp-carmel-dinner-1128,exp-carmel-hotel");
+  eq("Spend: one charging row from the session, on Day 1 at Carmel, and no separate spend row beside it", y1.spend + " / " + y1.allRows, "chg-001:19.91:1:carmel:40.64:false / chg-001");
   eq("…Day 1 totals the hotel, the charge and the dinner", y1.day1, "$963");
   /* the session sits on the way DOWN (Day 1), not on the way home that shares its road */
   ok("the Day 1 session sits about 78 miles in, on the way down — progress does not jump to the drive home", y1.pos > 70 && y1.pos < 85 && y1.longest > 70 && y1.longest < 85 && /78 mi · 32%/.test(y1.prog), JSON.stringify([y1.pos, y1.longest, y1.prog.slice(0, 80)]));
@@ -1951,12 +1951,13 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel charges", errors.length === 0, errors.join(" | "));
 
-  /* ---- (z) Carmel receipts (v14): one line per receipt in CARMEL_EXPENSES, delivered to a trip already seeded ---- */
+  /* ---- (z) Carmel receipts (v14, v15): one line per receipt in CARMEL_EXPENSES, delivered to a trip already seeded.
+     Every assertion names the receipt it is about, so the next line in the list moves none of them. ---- */
   console.log("\n(z) Carmel receipts");
   errors.length = 0;
-  const DINNER = "exp-carmel-dinner-1128";
+  const DINNER = "exp-carmel-dinner-1128", BREAKFAST = "exp-carmel-breakfast-1129";
   const hotelSpendRow = { id: "exp-carmel-hotel", amount: 768.52, cat: "hotel", note: "Carmel River Inn & Cottages · booked Orbitz", day: 1, ts: 1795824000000, planned: false, billsLater: false, auto: true, stopId: "carmel" };
-  /* the trip as v13 left it on the phone: adopted, road line, a rolled stamp, the Gilroy charge, the hotel receipt and its Spend row — no dinner */
+  /* the trip as v13 left it on the phone: adopted, road line, a rolled stamp, the Gilroy charge, the hotel receipt and its Spend row — no later receipt */
   const v13Phone = (extraRows, over) => page.evaluate(({ extraRows, over, hotelSpendRow }) => {
     const t = IMPORT_CARMEL();
     t.id = "tphone1"; t.log.rolled = { carmel: "2026-11-28T12:57" }; t.status = "live";
@@ -1965,74 +1966,90 @@ const run = async () => {
     Object.assign(t, over || {});
     return t;
   }, { extraRows, over, hotelSpendRow });
-  const receipts = await page.evaluate(() => JSON.stringify(CARMEL_EXPENSES));
-  eq("the receipt list: the hotel, then the dinner in the hotel row's shape, under Food", receipts, JSON.stringify([
+  const receipts = JSON.parse(await page.evaluate(() => JSON.stringify(CARMEL_EXPENSES)));
+  const line = id => JSON.stringify(receipts.find(x => x.id === id));
+  eq("the receipt list opens with the hotel, then the dinner in the hotel row's shape, under Food", JSON.stringify(receipts.slice(0, 2)), JSON.stringify([
     { id: "exp-carmel-hotel", cat: "hotel", amount: 768.52, note: "Carmel River Inn & Cottages · booked Orbitz", date: "2026-11-28" },
     { id: DINNER, cat: "food", amount: 174.49, note: "Nicolas · dinner", date: "2026-11-28" }]));
-  ok("…with no card number or other long digit run in it", !/\d{7,}/.test(receipts) && !/card|visa|amex|mastercard/i.test(receipts), receipts);
-  const spendDay1 = () => page.evaluate(() => {
+  eq("the breakfast line: Food, $84.41, From Scratch · breakfast, Nov 29", line(BREAKFAST), JSON.stringify({ id: BREAKFAST, cat: "food", amount: 84.41, note: "From Scratch · breakfast", date: "2026-11-29" }));
+  ok("every line has the same five fields, a known category and its own id", receipts.every(x => Object.keys(x).join(",") === "id,cat,amount,note,date" && ["hotel", "food", "groceries", "kane", "tolls", "parking", "misc"].includes(x.cat) && x.amount > 0 && /^\d{4}-\d\d-\d\d$/.test(x.date))
+    && new Set(receipts.map(x => x.id)).size === receipts.length, JSON.stringify(receipts.map(x => x.id)));
+  ok("…with no card number or other long digit run in the list", !/\d{7,}/.test(JSON.stringify(receipts)) && !/card|visa|amex|mastercard/i.test(JSON.stringify(receipts)), JSON.stringify(receipts));
+  /* one receipt's Spend row, and the totals of the day it sits on */
+  const spendOf = (id, day) => page.evaluate(({ id, day }) => {
     document.getElementById("nav-spend").click();
-    const rows = T().spend.entries.filter(e => e.day === 1 && !e.planned), food = T().spend.entries.filter(e => e.cat === "food");
-    const out = { total: +rows.reduce((a, e) => a + e.amount, 0).toFixed(2), header: document.querySelector('#spendDays .spday[data-day="1"] .dayh b').textContent,
-      food: food.map(e => [e.id, e.amount, e.day, e.stopId, e.planned, e.auto].join(":")).join(" | "), ids: T().spend.entries.map(e => e.id).sort().join(","),
-      dom: document.querySelectorAll('#spendDays .sprow[data-id="exp-carmel-dinner-1128"]').length,
-      text: (document.querySelector('#spendDays .sprow[data-id="exp-carmel-dinner-1128"]') || { innerText: "" }).innerText.replace(/\s+/g, " "),
-      byCat: +(spendTotals().byCat.food || 0).toFixed(2) };
+    const rows = T().spend.entries.filter(e => e.day === day && !e.planned), mine = T().spend.entries.filter(e => e.id === id), el = document.querySelector('#spendDays .sprow[data-id="' + id + '"]');
+    const card = document.querySelector('#spendDays .spday[data-day="' + day + '"]');
+    const out = { total: +rows.reduce((a, e) => a + e.amount, 0).toFixed(2), header: card.querySelector(".dayh b").textContent, label: card.querySelector(".dayh small").textContent,
+      row: mine.map(e => [e.id, e.amount, e.day, e.stopId, e.planned, e.auto].join(":")).join(" | "), cat: mine.map(e => e.cat).join(","),
+      dom: document.querySelectorAll('#spendDays .sprow[data-id="' + id + '"]').length, inCard: !!el && el.closest(".spday").getAttribute("data-day"),
+      text: el ? el.innerText.replace(/\s+/g, " ") : "", receipts: T().expenses.filter(x => x.id === id).length,
+      others: T().spend.entries.filter(e => !/^(exp-carmel-|chg-)/.test(e.id)).map(e => [e.id, e.amount, e.day].join(":")).join(" | "),
+      foodSum: +T().spend.entries.filter(e => e.cat === "food" && !e.planned).reduce((a, e) => a + e.amount, 0).toFixed(2), byCat: +(spendTotals().byCat.food || 0).toFixed(2),
+      restStats: day === 2 ? dayStats(2) === null && isRestDay(2) : null };
     document.getElementById("nav-trip").click();
     return out;
-  });
+  }, { id, day });
   let zPhone = await v13Phone();
   const zBefore = JSON.parse(JSON.stringify(zPhone));
   const day1Before = 768.52 + 19.91;   /* the hotel row and the Gilroy charge the phone already shows */
   await bootWith({ trips: { tphone1: zPhone }, meta: ALL_FLAGS }, "tphone1");
   await page.waitForTimeout(250);
   await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
-  let z1 = await spendDay1(), zSt = await lsState(), zT = zSt.trips.tphone1;
-  eq("the phone-shaped trip has exactly one dinner receipt and one dinner row after two loads", zT.expenses.map(x => x.id).join(",") + " / " + z1.food + " / " + z1.dom, "exp-carmel-hotel," + DINNER + " / " + DINNER + ":174.49:1:carmel:false:true / 1");
+  let z1 = await spendOf(DINNER, 1), zSt = await lsState(), zT = zSt.trips.tphone1;
+  eq("the phone-shaped trip has exactly one dinner receipt and one dinner row after two loads", [z1.receipts, z1.row, z1.dom].join(" / "), "1 / " + DINNER + ":174.49:1:carmel:false:true / 1");
   eq("Day 1's Spend total rises by exactly 174.49", (z1.total - day1Before).toFixed(2) + " " + z1.total + " " + z1.header, "174.49 962.92 $963");
-  ok("…the row reads Nicolas · dinner at $174.49, counted under Food", /Nicolas · dinner/.test(z1.text) && /174\.49/.test(z1.text) && z1.byCat === 174.49, z1.text + " / " + z1.byCat);
+  ok("…the row reads Nicolas · dinner at $174.49, counted under Food", /Nicolas · dinner/.test(z1.text) && /174\.49/.test(z1.text) && z1.cat === "food" && z1.byCat === z1.foodSum, z1.text + " / " + z1.cat + " / " + z1.byCat + " vs " + z1.foodSum);
+  /* v15: the breakfast, dated Nov 29 — Day 2, the rest day at Carmel */
+  const zb = await spendOf(BREAKFAST, 2);
+  eq("the phone-shaped trip has exactly one breakfast receipt and one breakfast row after two loads, on Day 2 under Carmel",
+    [zb.receipts, zb.row, zb.dom, zb.inCard, zb.label.replace(/^.* · /, "")].join(" / "), "1 / " + BREAKFAST + ":84.41:2:carmel:false:true / 1 / 2 / Carmel");
+  eq("Day 2's Spend total is 84.41, and Day 1 is still 962.92", zb.total + " " + zb.header + " / " + z1.total, "84.41 $84 / 962.92");
+  ok("…the row reads From Scratch · breakfast at $84.41, counted under Food", /From Scratch · breakfast/.test(zb.text) && /84\.41/.test(zb.text) && zb.cat === "food" && zb.byCat === +(174.49 + 84.41).toFixed(2), zb.text + " / " + zb.cat + " / " + zb.byCat);
+  ok("…and a receipt does not turn the rest day into a driven day", zb.restStats === true);
   eq("…stamps, stops, charges, dates, id, seed marker and the hotel receipt are untouched",
     JSON.stringify([zT.log, zT.stops, zT.charges, zT.departDate, zT.endDate, zT.id, zT.seed, zT.name, zT.expenses[0], zT.spend.entries.find(e => e.id === "exp-carmel-hotel"), zT.spend.dismissed]),
     JSON.stringify([zBefore.log, zBefore.stops, zBefore.charges, zBefore.departDate, zBefore.endDate, zBefore.id, zBefore.seed, zBefore.name, zBefore.expenses[0], hotelSpendRow, {}]));
   eq("…and the active trip is unchanged", await page.evaluate(() => localStorage.getItem("mileMarkerActive")), "tphone1");
   /* a re-priced receipt (the pending charge posts with its tip): the row with that id takes the new amount, once */
-  const repriced = await page.evaluate(() => {
-    const row = () => T().spend.entries.filter(e => e.id === "exp-carmel-dinner-1128").map(e => e.amount).join(","), rec = () => T().expenses.filter(x => x.id === "exp-carmel-dinner-1128").map(x => x.amount).join(",");
-    CARMEL_EXPENSES[1].amount = 201.37;
+  const repriced = await page.evaluate(id => {
+    const L = CARMEL_EXPENSES.find(x => x.id === id), row = () => T().spend.entries.filter(e => e.id === id).map(e => e.amount).join(","), rec = () => T().expenses.filter(x => x.id === id).map(x => x.amount).join(",");
+    L.amount = 201.37;
     const first = syncCarmelExpenses(), a = rec() + "/" + row(), second = syncCarmelExpenses(), b = rec() + "/" + row();
     /* a Spend row the user edited by hand keeps its amount; the receipt still follows the list */
-    T().spend.entries.find(e => e.id === "exp-carmel-dinner-1128").auto = false;
-    CARMEL_EXPENSES[1].amount = 210;
+    T().spend.entries.find(e => e.id === id).auto = false;
+    L.amount = 210;
     const third = syncCarmelExpenses(), c = rec() + "/" + row();
-    CARMEL_EXPENSES[1].amount = 174.49;
-    const t = T(); t.expenses.find(x => x.id === "exp-carmel-dinner-1128").amount = 174.49; const e = t.spend.entries.find(x => x.id === "exp-carmel-dinner-1128"); e.amount = 174.49; e.auto = true; save(state);
+    L.amount = 174.49;
+    const t = T(); t.expenses.find(x => x.id === id).amount = 174.49; const e = t.spend.entries.find(x => x.id === id); e.amount = 174.49; e.auto = true; save(state);
     return [first, a, second, b, third, c].join(" ");
-  });
+  }, DINNER);
   eq("a changed list amount updates the receipt and its Spend row once; a hand-edited Spend row keeps its own amount", repriced, "1 201.37/201.37 0 201.37/201.37 1 210/201.37");
   /* the next receipt is a one-line addition */
   const nextReceipt = await page.evaluate(() => {
-    CARMEL_EXPENSES.push({ id: "exp-carmel-test-1129", cat: "groceries", amount: 23.4, note: "Test market", date: "2026-11-29" });
-    const first = syncCarmelExpenses(), ids = T().expenses.map(x => x.id).join(","), second = syncCarmelExpenses(), ids2 = T().expenses.map(x => x.id).join(",");
-    CARMEL_EXPENSES.pop(); T().expenses.pop(); save(state);
-    return [first, ids, second, ids2].join(" ");
+    const n = () => T().expenses.filter(x => x.id === "exp-carmel-test-1130").length;
+    CARMEL_EXPENSES.push({ id: "exp-carmel-test-1130", cat: "groceries", amount: 23.4, note: "Test market", date: "2026-11-30" });
+    const first = syncCarmelExpenses(), a = n(), second = syncCarmelExpenses(), b = n();
+    CARMEL_EXPENSES.pop(); const t = T(); t.expenses = t.expenses.filter(x => x.id !== "exp-carmel-test-1130"); save(state);
+    return [first, a, second, b].join(" ");
   });
-  eq("a third line in the list reaches the trip once", nextReceipt, "1 exp-carmel-hotel," + DINNER + ",exp-carmel-test-1129 0 exp-carmel-hotel," + DINNER + ",exp-carmel-test-1129");
+  eq("a new line in the list reaches the trip once", nextReceipt, "1 1 0 1");
   /* a hand-typed Food row for 174.49 on that day already covers the dinner: no second row */
   const hand = (amount, day, cat) => ({ id: "e-dinner", amount, cat: cat || "food", note: "Nicolas", day, stopId: "carmel", ts: 5, planned: false, billsLater: false });
   zPhone = await v13Phone([hand(174.49, 1)]);
   await bootWith({ trips: { tphone1: zPhone }, meta: ALL_FLAGS }, "tphone1");
   await page.waitForTimeout(250);
   await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
-  z1 = await spendDay1(); zSt = await lsState();
-  eq("a hand-typed Food row for 174.49 on that day is not doubled: one food row, the hand-typed one, and the same Day 1 total",
-    z1.food + " / " + z1.total + " / " + zSt.trips.tphone1.spend.dismissed[DINNER], "e-dinner:174.49:1:carmel:false: / 962.92 / true");
+  z1 = await spendOf(DINNER, 1); zSt = await lsState();
+  eq("a hand-typed Food row for 174.49 on that day is not doubled: no seeded dinner row, the hand-typed one kept, the same Day 1 total",
+    [z1.row, z1.dom, z1.others, z1.total, zSt.trips.tphone1.spend.dismissed[DINNER]].join(" / "), " / 0 / e-dinner:174.49:1 / 962.92 / true");
   /* near misses are not "already there": a different amount, another day, another category */
   const misses = [];
   for (const row of [hand(170, 1), hand(174.49, 2), hand(174.49, 1, "groceries")]) {
     zPhone = await v13Phone([row]);
     await bootWith({ trips: { tphone1: zPhone }, meta: ALL_FLAGS }, "tphone1");
     await page.waitForTimeout(200);
-    z1 = await spendDay1();
+    z1 = await spendOf(DINNER, 1);
     misses.push(z1.dom + ":" + ((await lsState()).trips.tphone1.spend.dismissed[DINNER] === true));
   }
   eq("a hand-typed row with another amount, day or category does not block the dinner", misses.join(" "), "1:false 1:false 1:false");
@@ -2043,25 +2060,27 @@ const run = async () => {
   const zMine = await v13Phone([], { id: "tmine", name: "Big Sur", seed: undefined });
   await bootWith({ trips: { tphone1: zPhone, tmine: zMine }, meta: ALL_FLAGS }, "tphone1");
   await page.waitForTimeout(200);
-  z1 = await spendDay1(); zSt = await lsState();
-  eq("a dinner row deleted from Spend stays deleted", z1.dom + " " + z1.food + " " + zSt.trips.tphone1.expenses.filter(x => x.id === DINNER).length, "0  1");
+  z1 = await spendOf(DINNER, 1); zSt = await lsState();
+  eq("a dinner row deleted from Spend stays deleted", [z1.dom, z1.row, z1.receipts].join(" / "), "0 /  / 1");
   eq("a trip without the seed marker gets no receipt", zSt.trips.tmine.expenses.map(x => x.id).join(","), "exp-carmel-hotel");
   /* a fresh install shows the same */
   await bootWith(null, null);
   await page.evaluate(() => openTrip("carmel-2026"));
   await page.waitForTimeout(300);
-  z1 = await spendDay1();
-  eq("fresh install: one dinner row on Day 1 at Carmel and the same Day 1 total", z1.food + " / " + z1.dom + " / " + z1.total + " " + z1.header, DINNER + ":174.49:1:carmel:false:true / 1 / 962.92 $963");
+  z1 = await spendOf(DINNER, 1);
+  eq("fresh install: one dinner row on Day 1 at Carmel and the same Day 1 total", [z1.row, z1.dom, z1.total + " " + z1.header].join(" / "), DINNER + ":174.49:1:carmel:false:true / 1 / 962.92 $963");
+  const zf = await spendOf(BREAKFAST, 2);
+  eq("fresh install: one breakfast row on Day 2 at Carmel, and Day 2 totals 84.41", [zf.row, zf.dom, zf.total + " " + zf.header].join(" / "), BREAKFAST + ":84.41:2:carmel:false:true / 1 / 84.41 $84");
   for (const w of [390, 1194]) {
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
     await page.evaluate(() => openTrip("carmel-2026"));
-    await onDay(1, () => { document.getElementById("nav-spend").click(); document.getElementById("scroll").scrollTop = 0; });
+    await onDay(2, () => { document.getElementById("nav-spend").click(); document.getElementById("scroll").scrollTop = 0; });
     await page.waitForTimeout(300);
-    await shot(page, `w${w}-13-carmel-dinner-spend.png`);
-    await noTilde(`${w} Carmel Spend with the dinner`);
-    await onDay(1, () => { document.querySelector('#spendDays .spday[data-day="1"]').scrollIntoView({ block: "start" }); });
+    await shot(page, `w${w}-13-carmel-receipts-spend.png`);
+    await noTilde(`${w} Carmel Spend with its receipts`);
+    await onDay(2, () => { document.querySelector('#spendDays .spday[data-day="1"]').scrollIntoView({ block: "start" }); });
     await page.waitForTimeout(250);
-    await shot(page, `w${w}-13-carmel-dinner-day1.png`);
+    await shot(page, `w${w}-13-carmel-receipts-day1.png`);
     await page.evaluate(() => document.getElementById("nav-trip").click());
   }
   await page.setViewportSize({ width: 390, height: 844 });
@@ -2081,7 +2100,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v14 · build 2026-11-28");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v15 · build 2026-11-29");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
