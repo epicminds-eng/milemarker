@@ -149,10 +149,11 @@ const REST = {
    (2ef588a) before Build v8 touched anything. Re-pin only in a build that MEANS to change what sf-2026
    stores or shows, and say so in HANDOFF.
    v10 re-pinned the two Trip parts only (Rolling moved to the card being left; the start card lost its
-   Arrived row). The stored JSON, Stats and Spend parts are still v7's, and the suite says so separately. */
+   Arrived row). v18 re-pinned them again: five "Leave … · Day n" captions, one per stop that is left, and
+   nothing else. The stored JSON, Stats and Spend parts are still v7's, and the suite says so separately. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "87022df17b79623352ccd09270d8849133a3b79853b5802be8f6cd1218a67a4c";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "efe246006689", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "9231076d8224", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
+const SF_PIN = "e10892c36369716990b71117060ac63873aaa9c729db33c5041e732d9747837c";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "165b12103f99", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "216310133cd3", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
 const SF_V7_PARTS = {"w390.active": "7219c6240efb", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};   /* untouched since the v7 capture */
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
@@ -2113,6 +2114,59 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel receipts", errors.length === 0, errors.join(" | "));
 
+  /* ---- (aa) the leave caption (v18): which day a departure belongs to. Display only. ---- */
+  console.log("\n(aa) leave caption above Rolling");
+  errors.length = 0;
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.waitForTimeout(300);
+  /* each card: its caption, what sits right after it, and the order of the stamp elements */
+  const leaveCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => {
+    const cap = c.querySelector(".leavecap"), nxt = cap ? cap.nextElementSibling : null, cs = cap ? getComputedStyle(cap) : null;
+    return { stop: c.getAttribute("data-stop"), caps: c.querySelectorAll(".leavecap").length, cap: cap ? cap.textContent : "",
+      next: nxt ? nxt.className + ":" + [...nxt.children].map(e => e.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join(",") : "",
+      order: [...c.children].filter(e => /check|rollrow|leavecap/.test(e.className)).map(e => /leavecap/.test(e.className) ? "caption" : /check/.test(e.className) ? "arrived-row" : [...e.children].map(x => x.textContent.trim().split(" ")[0]).join("+")).join(" > "),
+      header: c.querySelector(".sh .day").textContent,
+      style: cap ? [cap.classList.contains("sc"), cs.fontSize, cs.color === getComputedStyle(document.documentElement).getPropertyValue("--secondary").trim() || cs.color, cs.paddingBottom].join(" ") : "" };
+  }));
+  let lc = await leaveCards();
+  eq("Carmel card: the caption reads Leave Carmel · Mon Nov 30 · Day 3, directly above the Rolling button", lc[1].cap + " / " + lc[1].next, "Leave Carmel · Mon Nov 30 · Day 3 / rollrow:Rolling");
+  eq("…while the card's header still shows the arrival day", lc[1].header, "Day 1 · Sat Nov 28");
+  eq("the start card and the last card have no caption", lc[0].caps + " " + lc[2].caps + " / " + lc[0].order + " / " + lc[2].order, "0 0 / Rolling / arrived-row");
+  ok("the caption reuses the card's small-label style (.sc, 13px) with one spacing token of air below it", /^true 13px .* 4px$/.test(lc[1].style), lc[1].style);
+  /* tap Rolling: the caption stays, above the Rolled pill; the stamp is stored where it always was */
+  await cardOf("carmel").locator(".rollrow button.btn", { hasText: "Rolling" }).click();
+  lc = await leaveCards();
+  eq("after a tap the caption is still there, directly above the Rolled pill", lc[1].cap + " / " + lc[1].next, "Leave Carmel · Mon Nov 30 · Day 3 / rollrow:Rolled <time>");
+  eq("…and the tap wrote the same stored key as before", await page.evaluate(() => Object.keys(T().log.rolled).join(",")), "home-return");
+  /* arrive at Carmel: the Arrived row and its time stay under the header, ahead of the caption */
+  await cardOf("carmel").locator(".check").click();
+  lc = await leaveCards();
+  eq("Carmel arrived: Arrived row, Arrived time, then the caption, then the Rolled pill", lc[1].order, "arrived-row > Arrived > caption > Rolled");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => document.querySelector("#page-trip .tripstop").scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-14-leave-caption-carmel.png`);
+    await noTilde(`${w} Carmel stops with the leave caption`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* the SF trip: every stop that is left says the NEXT day; a one-night stop is one day on */
+  await page.evaluate(() => openTrip("sf-2026"));
+  await page.waitForTimeout(300);
+  lc = await leaveCards();
+  eq("sf-2026, a one-night stop: Springfield (arrived Day 1 · Sun Sept 6) leaves on Mon Sept 7 · Day 2", lc[1].header + " / " + lc[1].cap, "Day 1 · Sun Sept 6 / Leave Springfield · Mon Sept 7 · Day 2");
+  eq("sf-2026: one caption per stop that is left, none on the start or the last card", lc.map(c => c.cap || "-").join(" | "),
+    "- | Leave Springfield · Mon Sept 7 · Day 2 | Leave Amarillo · Tue Sept 8 · Day 3 | Leave Holbrook · Wed Sept 9 · Day 4 | Leave Mom's · Thu Sept 10 · Day 5 | Leave Coalinga · Fri Sept 11 · Day 6 | -");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => document.querySelector('#page-trip .tripstop[data-stop="strobert"]').scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-14-leave-caption-sf.png`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  ok("no console errors on the leave caption", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -2127,7 +2181,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v17 · build 2026-11-29");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v18 · build 2026-11-30");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
