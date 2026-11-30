@@ -1955,7 +1955,7 @@ const run = async () => {
      Every assertion names the receipt it is about, so the next line in the list moves none of them. ---- */
   console.log("\n(z) Carmel receipts");
   errors.length = 0;
-  const DINNER = "exp-carmel-dinner-1128", BREAKFAST = "exp-carmel-breakfast-1129";
+  const DINNER = "exp-carmel-dinner-1128", BREAKFAST = "exp-carmel-breakfast-1129", FLAHERTYS = "exp-carmel-flahertys-1129";
   const hotelSpendRow = { id: "exp-carmel-hotel", amount: 768.52, cat: "hotel", note: "Carmel River Inn & Cottages · booked Orbitz", day: 1, ts: 1795824000000, planned: false, billsLater: false, auto: true, stopId: "carmel" };
   /* the trip as v13 left it on the phone: adopted, road line, a rolled stamp, the Gilroy charge, the hotel receipt and its Spend row — no later receipt */
   const v13Phone = (extraRows, over) => page.evaluate(({ extraRows, over, hotelSpendRow }) => {
@@ -1972,6 +1972,10 @@ const run = async () => {
     { id: "exp-carmel-hotel", cat: "hotel", amount: 768.52, note: "Carmel River Inn & Cottages · booked Orbitz", date: "2026-11-28" },
     { id: DINNER, cat: "food", amount: 174.49, note: "Nicolas · dinner", date: "2026-11-28" }]));
   eq("the breakfast line: Food, $84.41, From Scratch · breakfast, Nov 29", line(BREAKFAST), JSON.stringify({ id: BREAKFAST, cat: "food", amount: 84.41, note: "From Scratch · breakfast", date: "2026-11-29" }));
+  eq("the Flaherty's line: Food, $105.86 with the tip in it, Nov 29", line(FLAHERTYS), JSON.stringify({ id: FLAHERTYS, cat: "food", amount: 105.86, note: "Flaherty's · oysters and lunch", date: "2026-11-29" }));
+  /* what the list itself says a day should total, so a day's assertions follow the list instead of a typed sum */
+  const listed = date => +receipts.filter(x => x.date === date).reduce((a, x) => a + x.amount, 0).toFixed(2);
+  const listedFood = +receipts.filter(x => x.cat === "food").reduce((a, x) => a + x.amount, 0).toFixed(2);
   ok("every line has the same five fields, a known category and its own id", receipts.every(x => Object.keys(x).join(",") === "id,cat,amount,note,date" && ["hotel", "food", "groceries", "kane", "tolls", "parking", "misc"].includes(x.cat) && x.amount > 0 && /^\d{4}-\d\d-\d\d$/.test(x.date))
     && new Set(receipts.map(x => x.id)).size === receipts.length, JSON.stringify(receipts.map(x => x.id)));
   ok("…with no card number or other long digit run in the list", !/\d{7,}/.test(JSON.stringify(receipts)) && !/card|visa|amex|mastercard/i.test(JSON.stringify(receipts)), JSON.stringify(receipts));
@@ -2004,8 +2008,14 @@ const run = async () => {
   const zb = await spendOf(BREAKFAST, 2);
   eq("the phone-shaped trip has exactly one breakfast receipt and one breakfast row after two loads, on Day 2 under Carmel",
     [zb.receipts, zb.row, zb.dom, zb.inCard, zb.label.replace(/^.* · /, "")].join(" / "), "1 / " + BREAKFAST + ":84.41:2:carmel:false:true / 1 / 2 / Carmel");
-  eq("Day 2's Spend total is 84.41, and Day 1 is still 962.92", zb.total + " " + zb.header + " / " + z1.total, "84.41 $84 / 962.92");
-  ok("…the row reads From Scratch · breakfast at $84.41, counted under Food", /From Scratch · breakfast/.test(zb.text) && /84\.41/.test(zb.text) && zb.cat === "food" && zb.byCat === +(174.49 + 84.41).toFixed(2), zb.text + " / " + zb.cat + " / " + zb.byCat);
+  eq("Day 2's Spend total is what the list holds for Nov 29, and Day 1 is still 962.92", zb.total + " / " + z1.total, listed("2026-11-29") + " / 962.92");
+  ok("…the row reads From Scratch · breakfast at $84.41, counted under Food", /From Scratch · breakfast/.test(zb.text) && /84\.41/.test(zb.text) && zb.cat === "food" && zb.byCat === listedFood, zb.text + " / " + zb.cat + " / " + zb.byCat + " vs " + listedFood);
+  /* v16: Flaherty's, dated Nov 29 — Day 2 again */
+  const zfl = await spendOf(FLAHERTYS, 2);
+  eq("the phone-shaped trip has exactly one Flaherty's receipt and one Flaherty's row after two loads, on Day 2 under Carmel",
+    [zfl.receipts, zfl.row, zfl.dom, zfl.inCard, zfl.label.replace(/^.* · /, "")].join(" / "), "1 / " + FLAHERTYS + ":105.86:2:carmel:false:true / 1 / 2 / Carmel");
+  eq("Day 2's Spend total is 190.27 (84.41 + 105.86)", zfl.total + " " + zfl.header, "190.27 $190");
+  ok("…the row reads Flaherty's · oysters and lunch at $105.86, apostrophe intact, counted under Food", /Flaherty's · oysters and lunch/.test(zfl.text) && /105\.86/.test(zfl.text) && zfl.cat === "food", zfl.text + " / " + zfl.cat);
   ok("…and a receipt does not turn the rest day into a driven day", zb.restStats === true);
   eq("…stamps, stops, charges, dates, id, seed marker and the hotel receipt are untouched",
     JSON.stringify([zT.log, zT.stops, zT.charges, zT.departDate, zT.endDate, zT.id, zT.seed, zT.name, zT.expenses[0], zT.spend.entries.find(e => e.id === "exp-carmel-hotel"), zT.spend.dismissed]),
@@ -2070,7 +2080,9 @@ const run = async () => {
   z1 = await spendOf(DINNER, 1);
   eq("fresh install: one dinner row on Day 1 at Carmel and the same Day 1 total", [z1.row, z1.dom, z1.total + " " + z1.header].join(" / "), DINNER + ":174.49:1:carmel:false:true / 1 / 962.92 $963");
   const zf = await spendOf(BREAKFAST, 2);
-  eq("fresh install: one breakfast row on Day 2 at Carmel, and Day 2 totals 84.41", [zf.row, zf.dom, zf.total + " " + zf.header].join(" / "), BREAKFAST + ":84.41:2:carmel:false:true / 1 / 84.41 $84");
+  eq("fresh install: one breakfast row on Day 2 at Carmel", [zf.row, zf.dom].join(" / "), BREAKFAST + ":84.41:2:carmel:false:true / 1");
+  const zff = await spendOf(FLAHERTYS, 2);
+  eq("fresh install: one Flaherty's row on Day 2 at Carmel, and Day 2 totals 190.27", [zff.row, zff.dom, zff.total + " " + zff.header].join(" / "), FLAHERTYS + ":105.86:2:carmel:false:true / 1 / 190.27 $190");
   for (const w of [390, 1194]) {
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
     await page.evaluate(() => openTrip("carmel-2026"));
@@ -2100,7 +2112,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v15 · build 2026-11-29");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v16 · build 2026-11-29");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
