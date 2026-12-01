@@ -1600,7 +1600,7 @@ const run = async () => {
   console.log("\n(v) Rolling leaves, Arrived reaches");
   errors.length = 0;
   await bootWith(null, null);
-  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log.rolled = { carmel: "2026-11-28T12:57" }; save(state); renderTripStops(); });
+  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } }; save(state); renderTripStops(); });
   const stopCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
     stop: c.getAttribute("data-stop"), arrivedRow: c.querySelectorAll(".check").length, wheels: c.querySelectorAll(".daterow").length,
     rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | ") })));
@@ -1669,14 +1669,14 @@ const run = async () => {
     const t = IMPORT_CARMEL();
     t.id = "tphone1";
     t.stops.forEach(x => { delete x.route; if (x.id !== "home") { x.mi = 120; x.miSrc = "est"; } });
-    t.log.rolled = { carmel: "2026-11-28T12:57" };
+    t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } };
     t.status = "live";
     (over || []).forEach(([id, k, v]) => { t.stops.find(x => x.id === id)[k] = v; });
     return t;
   }, over);
   const tripJSON = id => page.evaluate(id => JSON.stringify(JSON.parse(localStorage.getItem("mileMarker_v1")).trips[id]), id);
   const legs = t => t.stops.slice(1).map(x => [x.id, x.mi, x.miSrc, (x.route || []).length].join(":")).join(" ");
-  const SEEDED = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true };
+  const SEEDED = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelHomeLegV1: true };   /* carmelHomeLegV1: these scenarios predate the drive home (v20) */
   let phone = await preV11();
   const phoneBefore = JSON.parse(JSON.stringify(phone));
   await bootWith({ trips: { tphone1: phone }, meta: SEEDED }, "tphone1");
@@ -1859,11 +1859,11 @@ const run = async () => {
   /* ---- (y) Carmel charging sessions (v13): one line per session in CARMEL_CHARGES, delivered to a trip already seeded ---- */
   console.log("\n(y) Carmel charging sessions");
   errors.length = 0;
-  const ALL_FLAGS = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true };
+  const ALL_FLAGS = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true, carmelHomeLegV1: true };
   /* the trip as v12 left it on the phone: adopted (own id, seed marker), road line, a rolled stamp, no charges */
   const v12Phone = over => page.evaluate(over => {
     const t = IMPORT_CARMEL();
-    t.id = "tphone1"; t.charges = []; t.log.rolled = { carmel: "2026-11-28T12:57" }; t.status = "live";
+    t.id = "tphone1"; t.charges = []; t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } }; t.status = "live";
     Object.assign(t, over || {});
     return t;
   }, over);
@@ -1876,8 +1876,8 @@ const run = async () => {
   await page.waitForTimeout(250);
   await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
   let ySt = await lsState(), yT = ySt.trips.tphone1;
-  eq("the phone-shaped trip has exactly one Gilroy charge after two loads", yT.charges.map(c => c.id + ":" + c.name).join(" | "), "chg-001:Gilroy, CA – Arroyo Cir");
-  eq("…and it is the seed list's row, field for field", JSON.stringify(yT.charges[0]), seedRow);
+  eq("the phone-shaped trip has exactly one Gilroy charge after two loads", yT.charges.filter(c => c.id === "chg-001").map(c => c.id + ":" + c.name).join(" | "), "chg-001:Gilroy, CA – Arroyo Cir");
+  eq("…and it is the seed list's row, field for field", JSON.stringify(yT.charges.find(c => c.id === "chg-001")), seedRow);
   eq("…stamps, stops, miles, routes, expenses, dates, id and seed marker are untouched",
     JSON.stringify([yT.log, yT.stops, yT.expenses, yT.departDate, yT.endDate, yT.id, yT.seed, yT.name]),
     JSON.stringify([yBefore.log, yBefore.stops, yBefore.expenses, yBefore.departDate, yBefore.endDate, yBefore.id, yBefore.seed, yBefore.name]));
@@ -1885,25 +1885,25 @@ const run = async () => {
   const dayOne = () => page.evaluate(() => {
     const d = dayStats(1), ts = tripStats(), tiles = [...document.querySelectorAll("#tripProg .tptiles > div")].map(e => e.innerText.replace(/\s+/g, " ").trim());
     document.getElementById("nav-spend").click();
-    const rows = T().spend.entries.filter(e => e.cat === "charging");
+    const rows = T().spend.entries.filter(e => e.cat === "charging" && e.day === 1);
     const out = { n: d ? d.ch.length : 0, min: d ? d.chMin : null, cost: d ? d.cost : null, kwh: d ? d.kwh : null, longest: d && d.longest !== null ? Math.round(d.longest) : null,
-      tripCost: ts.cost, tripKwh: ts.kwh, days: ts.days.map(r => r.d).join(","),
-      row: document.querySelector("#chgRow .chgh").innerText.replace(/\s+/g, " ").trim(), tile: tiles.find(x => /Charging/.test(x)) || "", pos: Math.round(routePos()),
+      tripCost: +ts.cost.toFixed(2), tripKwh: +ts.kwh.toFixed(2), days: ts.days.map(r => r.d).join(","),
+      row: document.querySelector("#chgRow .chgh").innerText.replace(/\s+/g, " ").trim(), tile: tiles.find(x => /Charging/.test(x)) || "", pos: Math.round(chargeLoc(T().charges.find(c => c.id === "chg-001")).miles),
       prog: document.getElementById("tripProg").innerText.replace(/\s+/g, " "),
-      spend: rows.map(e => [e.id, e.amount, e.day, e.stopId, e.kwh, e.planned].join(":")).join(" | "), allRows: T().spend.entries.filter(e => e.cat === "charging" || !/^exp-carmel-/.test(e.id)).map(e => e.id).sort().join(","),
+      spend: rows.map(e => [e.id, e.amount, e.day, e.stopId, e.kwh, e.planned].join(":")).join(" | "), allRows: T().spend.entries.filter(e => !/^(exp-carmel-|chg-)/.test(e.id)).map(e => e.id).sort().join(","),
       day1: document.querySelector('#spendDays .spday[data-day="1"] .dayh b').textContent };
     document.getElementById("nav-trip").click();
     return out;
   });
   let y1 = await dayOne();
-  eq("Stats, Day 1: one charging stop, 23 min, $19.91, 40.64 kWh", [y1.n, y1.min, y1.cost, y1.kwh, y1.days].join(" "), "1 23 19.91 40.64 1");
-  eq("…the trip totals are that one session", y1.tripCost + " " + y1.tripKwh, "19.91 40.64");
-  ok("…the charging row reads 1 stop · 40.6 kWh · $19.91", /Charging · 1 stop · 40\.6 kWh · \$19\.91/.test(y1.row), y1.row);
-  ok("…the Trip progress tile reads 23m over 1 stop", /23m/.test(y1.tile) && /1 stop/.test(y1.tile), y1.tile);
-  eq("Spend: one charging row from the session, on Day 1 at Carmel, and no separate spend row beside it", y1.spend + " / " + y1.allRows, "chg-001:19.91:1:carmel:40.64:false / chg-001");
+  eq("Stats, Day 1: one charging stop, 23 min, $19.91, 40.64 kWh", [y1.n, y1.min, y1.cost, y1.kwh].join(" "), "1 23 19.91 40.64");
+  eq("…the trip totals are the list's three sessions: $49.15 and 98.39 kWh", y1.tripCost + " " + y1.tripKwh, "49.15 98.39");
+  ok("…the charging row reads 3 stops · 98.4 kWh · $49.15", /Charging · 3 stops · 98\.4 kWh · \$49\.15/.test(y1.row), y1.row);
+  ok("…the Trip progress tile reads 57m over 3 stops", /57m/.test(y1.tile) && /3 stops/.test(y1.tile), y1.tile);
+  eq("Spend: one charging row from the Gilroy session, on Day 1 at Carmel, and no separate spend row beside the seeded ones", y1.spend + " / " + y1.allRows, "chg-001:19.91:1:carmel:40.64:false / ");
   eq("…Day 1 totals the hotel, the charge and the dinner", y1.day1, "$963");
   /* the session sits on the way DOWN (Day 1), not on the way home that shares its road */
-  ok("the Day 1 session sits about 78 miles in, on the way down — progress does not jump to the drive home", y1.pos > 70 && y1.pos < 85 && y1.longest > 70 && y1.longest < 85 && /78 mi · 32%/.test(y1.prog), JSON.stringify([y1.pos, y1.longest, y1.prog.slice(0, 80)]));
+  ok("the Day 1 session sits about 78 miles in, on the way down — progress does not jump to the drive home", y1.pos > 70 && y1.pos < 85 && y1.longest > 70 && y1.longest < 85, JSON.stringify([y1.pos, y1.longest]));
   const legs2 = await page.evaluate(() => {
     const c = T().charges[0], at = date => { const l = chargeLoc({ ...c, date }); return l.leg + ":" + Math.round(l.miles); };
     const raw = locate({ lat: +c.lat, lng: +c.lng });
@@ -1912,20 +1912,21 @@ const run = async () => {
   eq("the same charger dated Day 3 resolves to the drive home; a rest-day or undated session keeps the nearest point", [legs2.d1, legs2.d3, legs2.rest, legs2.undated].join(" "), "0:78 1:168 true true");
   /* the next session is a one-line addition to the list */
   const nextLine = await page.evaluate(() => {
-    CARMEL_CHARGES.push({ id: "chg-002", name: "Test, CA – Next St", addr: "1 Next St, Test, CA 95020", lat: 37.026, lng: -121.564, date: "2026-11-30", time: "12:10", kwh: 30, rate: 0.5, cost: 15, min: 18 });
-    const first = syncCarmelCharges(), ids = T().charges.map(c => c.id).join(","), second = syncCarmelCharges(), ids2 = T().charges.map(c => c.id).join(",");
-    buildRoute(); const home = Math.round(chargeLoc(T().charges[1]).miles);
-    CARMEL_CHARGES.pop(); T().charges.pop(); buildRoute(); save(state);
-    return [first, ids, second, ids2, home].join(" ");
+    const n = () => T().charges.filter(c => c.id === "chg-099").length;
+    CARMEL_CHARGES.push({ id: "chg-099", name: "Test, CA – Next St", addr: "1 Next St, Test, CA 95020", lat: 37.026, lng: -121.564, date: "2026-11-30", time: "12:10", kwh: 30, rate: 0.5, cost: 15, min: 18 });
+    const first = syncCarmelCharges(), a = n(), second = syncCarmelCharges(), b = n();
+    buildRoute(); const home = Math.round(chargeLoc(T().charges.find(c => c.id === "chg-099")).miles);
+    CARMEL_CHARGES.pop(); T().charges = T().charges.filter(c => c.id !== "chg-099"); buildRoute(); save(state);
+    return [first, a, second, b, home].join(" ");
   });
-  eq("a second line in the list reaches the trip once, and lands on the drive home", nextLine, "1 chg-001,chg-002 0 chg-001,chg-002 168");
+  eq("a new line in the list reaches the trip once, and lands on the drive home", nextLine, "1 1 0 1 168");
   /* an existing row with that id is never replaced; other charges and other trips are left alone */
   yPhone = await v12Phone({ charges: [{ id: "chg-001", name: "Edited by hand", addr: "x", lat: 37.0, lng: -121.5, date: "2026-11-28", time: "15:00", kwh: 1, rate: 1, cost: 1, min: 1, retired: true },
     { id: "chg-local", name: "Logged on the phone", addr: "y", lat: 36.9, lng: -121.55, date: "2026-11-28", time: "16:00", kwh: 5, rate: 0.4, cost: 2, min: 6 }] });
   const mine = await v12Phone({ id: "tmine", name: "Big Sur", seed: undefined });
   await bootWith({ trips: { tphone1: yPhone, tmine: mine }, meta: ALL_FLAGS }, "tphone1");
   ySt = await lsState();
-  eq("a row already holding the id is left as it is, and a phone-logged charge is kept", ySt.trips.tphone1.charges.map(c => c.id + ":" + c.name + ":" + !!c.retired).join(" | "), "chg-001:Edited by hand:true | chg-local:Logged on the phone:false");
+  eq("a row already holding the id is left as it is, and a phone-logged charge is kept", ySt.trips.tphone1.charges.filter(c => c.id === "chg-001" || c.id === "chg-local").map(c => c.id + ":" + c.name + ":" + !!c.retired).join(" | "), "chg-001:Edited by hand:true | chg-local:Logged on the phone:false");
   eq("a trip without the seed marker gets no charge", ySt.trips.tmine.charges.length, 0);
   /* a fresh install shows the same */
   await bootWith(null, null);
@@ -1934,7 +1935,7 @@ const run = async () => {
   y1 = await dayOne();
   eq("fresh install: the same Day 1 — one stop, 23 min, $19.91, one Spend row, about 78 miles in",
     [y1.n, y1.min, y1.cost, y1.spend, y1.pos > 70 && y1.pos < 85].join(" "), "1 23 19.91 chg-001:19.91:1:carmel:40.64:false true");
-  eq("…and the stored trip holds one charge", (await lsState()).trips["carmel-2026"].charges.map(c => c.id).join(","), "chg-001");
+  eq("…and the stored trip holds the list's three charges, once each", (await lsState()).trips["carmel-2026"].charges.map(c => c.id).join(","), "chg-001,chg-002,chg-003");
   /* a one-way trip is untouched by the day rule: every SF session sits where the nearest point puts it */
   const sfSame = await page.evaluate(() => { openTrip("sf-2026"); const diff = T().charges.filter(c => !c.planned && c.date && isFinite(+c.lat)).filter(c => chargeLoc(c).miles !== locate({ lat: +c.lat, lng: +c.lng }).miles).map(c => c.id); return T().charges.length + " sessions, moved: " + (diff.join(",") || "none"); });
   ok("sf-2026: no session moves under the day rule", /moved: none$/.test(sfSame), sfSame);
@@ -1961,7 +1962,7 @@ const run = async () => {
   /* the trip as v13 left it on the phone: adopted, road line, a rolled stamp, the Gilroy charge, the hotel receipt and its Spend row — no later receipt */
   const v13Phone = (extraRows, over) => page.evaluate(({ extraRows, over, hotelSpendRow }) => {
     const t = IMPORT_CARMEL();
-    t.id = "tphone1"; t.log.rolled = { carmel: "2026-11-28T12:57" }; t.status = "live";
+    t.id = "tphone1"; t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } }; t.status = "live";
     t.expenses = t.expenses.filter(x => x.id === "exp-carmel-hotel");
     t.spend.entries = [hotelSpendRow].concat(extraRows || []);
     Object.assign(t, over || {});
@@ -1988,7 +1989,7 @@ const run = async () => {
     document.getElementById("nav-spend").click();
     const rows = T().spend.entries.filter(e => e.day === day && !e.planned), mine = T().spend.entries.filter(e => e.id === id), el = document.querySelector('#spendDays .sprow[data-id="' + id + '"]');
     const card = document.querySelector('#spendDays .spday[data-day="' + day + '"]');
-    const out = { total: +rows.reduce((a, e) => a + e.amount, 0).toFixed(2), header: card.querySelector(".dayh b").textContent, label: card.querySelector(".dayh small").textContent,
+    const out = { total: +rows.reduce((a, e) => a + e.amount, 0).toFixed(2), receiptsTotal: +rows.filter(e => e.cat !== "charging").reduce((a, e) => a + e.amount, 0).toFixed(2), header: card.querySelector(".dayh b").textContent, label: card.querySelector(".dayh small").textContent,
       row: mine.map(e => [e.id, e.amount, e.day, e.stopId, e.planned, e.auto].join(":")).join(" | "), cat: mine.map(e => e.cat).join(","),
       dom: document.querySelectorAll('#spendDays .sprow[data-id="' + id + '"]').length, inCard: !!el && el.closest(".spday").getAttribute("data-day"),
       text: el ? el.innerText.replace(/\s+/g, " ") : "", receipts: T().expenses.filter(x => x.id === id).length,
@@ -2033,7 +2034,7 @@ const run = async () => {
   const zwv = await spendOf(WAVE, 3);
   eq("the phone-shaped trip has exactly one Wave Street receipt and one row after two loads, on Day 3",
     [zwv.receipts, zwv.row, zwv.dom, zwv.inCard, zwv.label.replace(/^.* · /, "")].join(" / "), "1 / " + WAVE + ":69.9:3:home-return:false:true / 1 / 3 / Home");
-  eq("Day 3's Spend total is 69.90", zwv.total + " " + zwv.header, "69.9 $70");
+  eq("Day 3's receipts total 69.90", zwv.receiptsTotal, 69.9);
   eq("…and Days 1 and 2 are unchanged: 963 and 441.37", [z1.total, z1.header, zsw.total, zsw.header].join(" "), "962.92 $963 441.37 $441");
   ok("…the row reads Wave Street Cafe · lunch, Monterey at $69.90, under Food", /Wave Street Cafe · lunch, Monterey/.test(zwv.text) && /69\.90/.test(zwv.text) && zwv.cat === "food", zwv.text + " / " + zwv.cat);
   ok("…the row reads Flaherty's · oysters and lunch at $105.86, apostrophe intact, counted under Food", /Flaherty's · oysters and lunch/.test(zfl.text) && /105\.86/.test(zfl.text) && zfl.cat === "food", zfl.text + " / " + zfl.cat);
@@ -2106,7 +2107,7 @@ const run = async () => {
   eq("fresh install: one Flaherty's row on Day 2 at Carmel", [zff.row, zff.dom].join(" / "), FLAHERTYS + ":105.86:2:carmel:false:true / 1");
   const zfa = await spendOf(ANTON, 2), zfs = await spendOf(SAFEWAY, 2);
   const zfw = await spendOf(WAVE, 3);
-  eq("fresh install: one Wave Street row on Day 3, and Day 3 totals 69.90", [zfw.row, zfw.dom, zfw.total + " " + zfw.header].join(" / "), WAVE + ":69.9:3:home-return:false:true / 1 / 69.9 $70");
+  eq("fresh install: one Wave Street row on Day 3, and Day 3 totals 69.90", [zfw.row, zfw.dom, zfw.receiptsTotal].join(" / "), WAVE + ":69.9:3:home-return:false:true / 1 / 69.9");
   eq("fresh install: one Anton & Michel row and one Safeway row on Day 2 at Carmel, and Day 2 totals 441.37",
     [zfa.row, zfa.dom, zfs.row, zfs.dom, zfs.total + " " + zfs.header].join(" / "), ANTON + ":223.54:2:carmel:false:true / 1 / " + SAFEWAY + ":27.56:2:carmel:false:true / 1 / 441.37 $441");
   for (const w of [390, 1194]) {
@@ -2131,7 +2132,7 @@ const run = async () => {
   console.log("\n(aa) leave caption above Rolling");
   errors.length = 0;
   await bootWith(null, null);
-  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: {} }; t.status = "planning"; save(state); renderAll(); });   /* before the drive home (v20) */
   await page.waitForTimeout(300);
   /* each card: its caption, what sits right after it, and the order of the stamp elements */
   const leaveCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => {
@@ -2180,6 +2181,97 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the leave caption", errors.length === 0, errors.join(" | "));
 
+  /* ---- (ab) the drive home (v20): two more sessions and the home-leg times, delivered once ---- */
+  console.log("\n(ab) Carmel drive home");
+  errors.length = 0;
+  const PRE_V20 = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true };
+  /* the trip as v19 left it on the phone: Gilroy only, Day 1 stamps, and a Rolled stamp already tapped for the leg home */
+  const v19Phone = over => page.evaluate(over => {
+    const t = IMPORT_CARMEL();
+    t.id = "tphone1"; t.status = "live";
+    t.charges = t.charges.filter(c => c.id === "chg-001");
+    t.log = { arrived: { home: true, carmel: true }, arrivedAt: { carmel: "2026-11-28T16:05" }, rolled: { carmel: "2026-11-28T12:57", "home-return": "2026-11-30T11:02" } };
+    Object.assign(t, over || {});
+    return t;
+  }, over);
+  const homeLeg = () => page.evaluate(() => {
+    const t = T(), d1 = dayStats(1), d3 = dayStats(3), ts = tripStats();
+    const cards = [...document.querySelectorAll("#page-trip .tripstop")].map(c => [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join("+")).join(" ; ");
+    const row = document.querySelector("#chgRow .chgh").innerText.replace(/\s+/g, " ").trim();
+    document.getElementById("nav-spend").click();
+    const dayTotal = d => +t.spend.entries.filter(e => e.day === d && !e.planned).reduce((a, e) => a + e.amount, 0).toFixed(2);
+    const out = { charges: t.charges.map(c => c.id + "@day" + dayForDate(parseYMD(c.date)) + "/leg" + chargeLoc(c).leg).join(" "),
+      names: t.charges.map(c => c.name.split(",")[0]).join(","), totals: [realCharges().length, +ts.kwh.toFixed(2), +ts.cost.toFixed(2)].join(" "), row,
+      status: tripStatus(t), home: [t.log.rolled["home-return"], t.log.arrivedAt["home-return"], t.log.arrived["home-return"]].join(" "),
+      day1: [t.log.rolled.carmel, t.log.arrivedAt.carmel].join(" "),
+      d3: d3 ? [fmtTime(d3.rolled), fmtTime(d3.arrived), d3.d2d, hm(d3.d2d), d3.chMin, Math.round(d3.chMin / d3.d2d * 100) + "%", d3.ch.length, Math.round(d3.drive)].join(" | ") : "none",
+      d1: d1 ? [d1.rolled && fmtTime(d1.rolled), d1.arrived && fmtTime(d1.arrived)].join(" | ") : "none", d2: dayStats(2) === null,
+      spend: [dayTotal(1), dayTotal(2), dayTotal(3)].join(" "), cards, flag: state.meta.carmelHomeLegV1,
+      sane: [d3 && d3.d2d > 0, d3 && d3.drive > 0, d3 && d3.mph > 20 && d3.mph < 80, d3 && d3.longest > 0, ts.driveMin > 0].join(","), miles: Math.round(routePos()) + "/" + RT.TOTAL };
+    document.getElementById("nav-trip").click();
+    return out;
+  });
+  const seededSessions = await page.evaluate(() => JSON.stringify(CARMEL_CHARGES.slice(1)));
+  eq("the list's two new sessions: Seaside and East Palo Alto, Nov 30, in the SF charges' shape", seededSessions, JSON.stringify([
+    { id: "chg-002", name: "Seaside, CA – Fremont Blvd", addr: "1523 Fremont Blvd, Seaside, CA 93955", lat: 36.61, lng: -121.848, date: "2026-11-30", time: "14:58", kwh: 23.66, rate: 0.53, cost: 12.54, min: 13 },
+    { id: "chg-003", name: "East Palo Alto, CA – East Bayshore Rd", addr: "1700 East Bayshore Road, East Palo Alto, CA 94303", lat: 37.461, lng: -122.139, date: "2026-11-30", time: "16:47", kwh: 34.09, rate: 0.49, cost: 16.7, min: 21 }]));
+  ok("…with no invoice or card number in the charge list", !/\d{7,}/.test(await page.evaluate(() => JSON.stringify(CARMEL_CHARGES))));
+  let hPhone = await v19Phone();
+  await bootWith({ trips: { tphone1: hPhone }, meta: PRE_V20 }, "tphone1");
+  await page.waitForTimeout(250);
+  await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
+  let hl = await homeLeg();
+  eq("the phone-shaped trip has exactly three charges after two loads: Gilroy on Day 1 on the way down, Seaside and East Palo Alto on Day 3 on the way home",
+    hl.charges + " / " + hl.names, "chg-001@day1/leg0 chg-002@day3/leg1 chg-003@day3/leg1 / Gilroy,Seaside,East Palo Alto");
+  eq("charging totals: 3 stops, 98.39 kWh, $49.15", hl.totals, "3 98.39 49.15");
+  ok("…and the charging row reads 3 stops · 98.4 kWh · $49.15", /Charging · 3 stops · 98\.4 kWh · \$49\.15/.test(hl.row), hl.row);
+  eq("the trip reads Done, all 246 miles", hl.status + " " + hl.miles, "done 246/246");
+  eq("the phone's own Rolled stamp for the leg home (11:02) is overwritten: Rolled 15:11, Arrived 18:20, final stop arrived, flag set",
+    hl.home + " " + hl.flag, "2026-11-30T15:11 2026-11-30T18:20 true true");
+  eq("Day 3 reads Rolled 3:11 PM, Arrived 6:20 PM, door to door 3h 09m", hl.d3.split(" | ").slice(0, 4).join(" | "), "3:11 PM | 6:20 PM | 189 | 3h 09m");
+  eq("…with 34 min at its two chargers (18% of the day) and 155 min driving, nothing negative", hl.d3.split(" | ").slice(4).join(" | ") + " / " + hl.sane, "34 | 18% | 2 | 155 / true,true,true,true,true");
+  eq("Day 1's stamps are the phone's own, untouched, and Day 2 is still undriven", hl.day1 + " / " + hl.d1 + " / " + hl.d2, "2026-11-28T12:57 2026-11-28T16:05 / 12:57 PM | 4:05 PM / true");
+  eq("Day 1 and Day 2 spend unchanged (962.92 and 441.37); Day 3 is lunch plus the two charges", hl.spend, "962.92 441.37 99.14");
+  ok("the stop cards show it: Carmel's Rolled 3:11 PM, the last card's Arrived 6:20 PM", /Rolled 3:11 PM/.test(hl.cards.split(" ; ")[1]) && hl.cards.split(" ; ")[2] === "Arrived 6:20 PM", hl.cards);
+  /* once: a hand edit made after the patch survives a reload */
+  await page.evaluate(() => { const t = T(); t.log.rolled["home-return"] = "2026-11-30T15:30"; t.log.arrivedAt["home-return"] = "2026-11-30T18:45"; save(state); });
+  await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
+  hl = await homeLeg();
+  eq("a later hand edit of those times survives a reload: the patch ran once", hl.home + " / " + hl.d3.split(" | ").slice(0, 2).join(" | "), "2026-11-30T15:30 2026-11-30T18:45 true / 3:30 PM | 6:45 PM");
+  /* only the seeded Carmel trip; a trip without the marker keeps its stamps */
+  hPhone = await v19Phone({ id: "tmine", name: "Big Sur", seed: undefined });
+  await bootWith({ trips: { tmine: hPhone }, meta: PRE_V20 }, "tmine");
+  const hMine = (await lsState());
+  eq("a trip without the seed marker keeps its own stamps, and the flag is still set", [hMine.trips.tmine.log.rolled["home-return"], hMine.trips.tmine.log.arrivedAt["home-return"], hMine.meta.carmelHomeLegV1].join(" "), "2026-11-30T11:02  true");
+  /* a fresh install gets the same values from the seed */
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.waitForTimeout(300);
+  hl = await homeLeg();
+  eq("fresh install: the same three charges, totals, Done, and the same home-leg times from the seed",
+    [hl.charges, hl.totals, hl.status, hl.home, hl.flag].join(" / "), "chg-001@day1/leg0 chg-002@day3/leg1 chg-003@day3/leg1 / 3 98.39 49.15 / done / 2026-11-30T15:11 2026-11-30T18:20 true / true");
+  eq("fresh install: Day 3 reads the same, and Days 1 to 3 spend 962.92, 441.37, 99.14", hl.d3.split(" | ").slice(0, 4).join(" | ") + " / " + hl.spend, "3:11 PM | 6:20 PM | 189 | 3h 09m / 962.92 441.37 99.14");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => { openTrip("carmel-2026"); document.getElementById("scroll").scrollTop = 0; });
+    await page.waitForTimeout(500);
+    await shot(page, `w${w}-15-carmel-home-trip.png`);
+    await noTilde(`${w} Carmel, home`);
+    await page.evaluate(() => document.querySelector("#tripStats").scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(250);
+    await shot(page, `w${w}-15-carmel-home-stats.png`);
+    await page.evaluate(() => document.querySelector("#page-trip .tripstop").scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(250);
+    await shot(page, `w${w}-15-carmel-home-stops.png`);
+    await page.evaluate(() => { document.getElementById("nav-spend").click(); document.querySelector('#spendDays .spday[data-day="3"]').scrollIntoView({ block: "start" }); });
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-15-carmel-home-spend-day3.png`);
+    await noTilde(`${w} Carmel Spend, home`);
+    await page.evaluate(() => document.getElementById("nav-trip").click());
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  ok("no console errors on the drive home", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -2194,7 +2286,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v19 · build 2026-11-30");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v20 · build 2026-11-30");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

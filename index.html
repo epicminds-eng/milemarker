@@ -614,7 +614,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v19 · build 2026-11-30</div>
+  <div class="appver" id="appVer">Mile Marker v20 · build 2026-11-30</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2647,8 +2647,14 @@
      a fresh install through IMPORT_CARMEL and a trip that is already seeded through syncCarmelCharges().
      Coordinates are approximate (taken from the charger's address). */
   var CARMEL_CHARGES=[
-    {id:"chg-001", name:"Gilroy, CA – Arroyo Cir", addr:"8155 Arroyo Cir, Gilroy, CA 95020", lat:37.026, lng:-121.564, date:"2026-11-28", time:"14:49", kwh:40.64, rate:0.49, cost:19.91, min:23}
+    {id:"chg-001", name:"Gilroy, CA – Arroyo Cir", addr:"8155 Arroyo Cir, Gilroy, CA 95020", lat:37.026, lng:-121.564, date:"2026-11-28", time:"14:49", kwh:40.64, rate:0.49, cost:19.91, min:23},
+    {id:"chg-002", name:"Seaside, CA – Fremont Blvd", addr:"1523 Fremont Blvd, Seaside, CA 93955", lat:36.610, lng:-121.848, date:"2026-11-30", time:"14:58", kwh:23.66, rate:0.53, cost:12.54, min:13},
+    {id:"chg-003", name:"East Palo Alto, CA – East Bayshore Rd", addr:"1700 East Bayshore Road, East Palo Alto, CA 94303", lat:37.461, lng:-122.139, date:"2026-11-30", time:"16:47", kwh:34.09, rate:0.49, cost:16.70, min:21}
   ];
+  /* The drive home, Nov 30, as Chad gave it: the trip home starts when they left the Seaside charger
+     (session start 14:58 + 13 min) and they were home at 6:20 PM. Stored the way every leg is stored:
+     under the stop the leg reaches. */
+  var CARMEL_HOME_LEG={stop:"home-return",rolled:"2026-11-30T15:11",arrivedAt:"2026-11-30T18:20"};
   function carmelCharges(){return JSON.parse(JSON.stringify(CARMEL_CHARGES));}   /* fresh copies: a trip never shares a row with the list */
   /* Receipts on the Carmel trip: ONE LINE PER RECEIPT, in the shape of IMPORT_SF's expenses. Ids are
      never reused or renumbered. A new line reaches a fresh install through IMPORT_CARMEL and a trip
@@ -2689,7 +2695,9 @@
       charges:carmelCharges(),
       expenses:carmelExpenses(),
       spend:{entries:[],dismissed:{}},
-      log:{arrived:{},arrivedAt:{},rolled:{}},
+      log:{arrived:(function(){var o={};o[CARMEL_HOME_LEG.stop]=true;return o;})(),
+           arrivedAt:(function(){var o={};o[CARMEL_HOME_LEG.stop]=CARMEL_HOME_LEG.arrivedAt;return o;})(),
+           rolled:(function(){var o={};o[CARMEL_HOME_LEG.stop]=CARMEL_HOME_LEG.rolled;return o;})()},
       ui:{},
       stats:{},
       seed:CARMEL_TRIP_ID
@@ -2797,6 +2805,27 @@
     });
     if(changed)saveSeed(state);
     return changed;
+  }
+  /* v20, once per install (state.meta.carmelHomeLegV1): the drive-home times Chad asked for. On the seeded
+     Carmel trip the leg into the final stop gets Rolled 15:11, Arrived 18:20 and the final stop marked
+     arrived — OVERWRITING a stamp already there for that leg, because these exact times were asked for.
+     Then it never runs again, so a later hand edit on the phone sticks. No other stamp is written: the
+     Day 1 Rolled and the Carmel Arrived time stay as the phone has them. applyComplete then does what it
+     does on every load once the final stop is arrived: ticks any earlier stop not yet ticked. */
+  function patchCarmelHomeLeg(){
+    if(state.meta.carmelHomeLegV1)return false;
+    Object.keys(state.trips).forEach(function(id){
+      var t=state.trips[id];if(!isCarmelSeed(id,t))return;
+      normalizeTrip(t);
+      if(!(t.stops||[]).some(function(s){return s.id===CARMEL_HOME_LEG.stop;}))return;
+      t.log.rolled[CARMEL_HOME_LEG.stop]=CARMEL_HOME_LEG.rolled;
+      t.log.arrivedAt[CARMEL_HOME_LEG.stop]=CARMEL_HOME_LEG.arrivedAt;
+      t.log.arrived[CARMEL_HOME_LEG.stop]=true;
+      applyComplete(t);
+    });
+    state.meta.carmelHomeLegV1=true;
+    saveSeed(state);
+    return true;
   }
 
   /* ---------- TRIPS list: the launch screen ---------- */
@@ -3125,6 +3154,7 @@
   patchCarmelRoute();   /* once per install, after the seed: a Carmel trip seeded before v11 gains its road line and road miles */
   syncCarmelCharges();   /* every boot, after the seed: sessions added to CARMEL_CHARGES since this trip was seeded */
   syncCarmelExpenses();   /* every boot: receipts added to CARMEL_EXPENSES, or re-priced there, since this trip was seeded */
+  patchCarmelHomeLeg();   /* once per install: the drive-home times, Nov 30 */
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){
