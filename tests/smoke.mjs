@@ -150,10 +150,13 @@ const REST = {
    stores or shows, and say so in HANDOFF.
    v10 re-pinned the two Trip parts only (Rolling moved to the card being left; the start card lost its
    Arrived row). v18 re-pinned them again: five "Leave … · Day n" captions, one per stop that is left, and
-   nothing else. The stored JSON, Stats and Spend parts are still v7's, and the suite says so separately. */
+   nothing else. v21 re-pinned them a third time, by board ruling (Dec 11 2026: each later leg sits on the card
+   of the stop it reaches): the five captions and their Rolling buttons are gone, and each of those five legs is
+   a "Leave <stop>" button one card down. The diff before the re-pin listed w390.trip and w1194.trip only.
+   The stored JSON, Stats and Spend parts are still v7's, and the suite says so separately. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "e10892c36369716990b71117060ac63873aaa9c729db33c5041e732d9747837c";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "165b12103f99", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "216310133cd3", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
+const SF_PIN = "461e964feb85305d2a18b92607b7e23157bbde194e01c95f401711ee429faa21";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "a9564a21220e", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "5dbaa4e7d509", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
 const SF_V7_PARTS = {"w390.active": "7219c6240efb", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};   /* untouched since the v7 capture */
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
@@ -1594,71 +1597,186 @@ const run = async () => {
   eq("…so carmel-2026 is created beside them, and nothing becomes active", Object.keys(cSt.trips).sort().join(",") + " " + (await page.evaluate(() => localStorage.getItem("mileMarkerActive"))), "carmel-2026,tstamp,tstops null");
   ok("no console errors on the Carmel seed", errors.length === 0, errors.join(" | "));
 
-  /* ---- (v) Rolling on the stop you leave, Arrived on the stop you reach (v10) ----
-     Display only: log.rolled stays keyed by the stop the leg REACHES, so a stamp made before v10 shows
-     on the card being left with no migration. */
-  console.log("\n(v) Rolling leaves, Arrived reaches");
+  /* ---- (v) the first leg rolls from the start card; every later leg sits on the card of the stop it REACHES (v21) ----
+     Board ruling, Dec 11 2026: v10 ("Rolling on the stop you leave") is reversed for every leg after the first,
+     so each stamp sits on the card for the day it happened. The v10 placement assertions were retired with
+     that ruling; the first-leg and storage assertions stay. Display only: log.rolled is still keyed by the
+     stop the leg REACHES, so nothing stored moves. Placement is read from the DOM by stop id, the expected
+     wording is built from the open trip's own stops and stamps, and every tap goes through tapIn(), which
+     reports a missing control as a FAIL instead of timing out. */
+  console.log("\n(v) Rolling starts the trip, Left sits on the stop reached");
   errors.length = 0;
   await bootWith(null, null);
-  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } }; save(state); renderTripStops(); });
+  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } }; save(state); refreshStatus(); renderTripStops(); });
   const stopCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
     stop: c.getAttribute("data-stop"), arrivedRow: c.querySelectorAll(".check").length, wheels: c.querySelectorAll(".daterow").length,
-    rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | ") })));
+    rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | "),
+    order: [...c.children].filter(e => e.classList.contains("check") || e.classList.contains("rollrow"))
+      .map(e => e.classList.contains("check") ? "arrived-row" : [...e.children].map(x => x.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join("+")).join(" > ") })));
   const rolledLog = () => page.evaluate(() => JSON.stringify(T().log.rolled, Object.keys(T().log.rolled).sort()));
-  const cardOf = id => page.locator('#page-trip .tripstop[data-stop="' + id + '"]');
+  const storedTrip = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")).trips[T().id]);
+  /* tap a control inside one stop's card; false when it is not there (so the caller prints a FAIL by name) */
+  const tapIn = async (id, sel, text) => {
+    const hit = await page.evaluate(([id, sel, text]) => {
+      const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
+      const b = c && [...c.querySelectorAll(sel)].find(e => !text || e.textContent.trim().indexOf(text) === 0);
+      if (!b) return false;
+      b.click(); return true;
+    }, [id, sel, text || ""]);
+    await page.waitForTimeout(50);
+    return hit;
+  };
+  const setStamp = (id, hhmm) => page.evaluate(([id, hhmm]) => {
+    const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]'), ed = c && c.querySelector(".stampEd");
+    if (!ed) return false;
+    ed.querySelector("input").value = hhmm; ed.querySelector(".btn.go").click(); return true;
+  }, [id, hhmm]);
+  /* THE RULE, read from whatever trip is open. One entry per leg after the first: what the leg must read
+     ("Leave <stop left>", or "Left <stop left> <time>" once stamped) and what the card of the stop it reaches
+     actually draws apart from its own Arrived time. */
+  const legPlacement = () => page.evaluate(() => {
+    const t = T(), stops = RT.stops, card = id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
+    const legText = c => !c ? ["(no card)"] : [...c.children].filter(e => e.classList.contains("rollrow")).flatMap(e => [...e.children])
+      .map(e => e.textContent.trim()).filter(x => !/^Arrived\b/.test(x));
+    const legs = [];
+    for (let i = 2; i < stops.length; i++) {
+      const from = stops[i - 1], to = stops[i], nm = from.short || from.name, iso = t.log.rolled[to.id];
+      const want = iso ? "Left " + nm + " " + fmtTime(parseLocalISO(iso)) : "Leave " + nm;
+      const reach = card(to.id), kids = reach ? [...reach.children] : [];
+      const rowIdx = kids.findIndex(e => e.classList.contains("rollrow") && [...e.children].some(x => x.textContent.trim() === want));
+      const checkIdx = kids.findIndex(e => e.classList.contains("check"));
+      legs.push({ leg: from.id + ">" + to.id, want, got: legText(reach).join(","), above: rowIdx >= 0 && checkIdx >= 0 && rowIdx < checkIdx, stamped: !!iso });
+    }
+    const startCard = card(stops[0].id), first = stops[1] ? card(stops[1].id) : null;
+    return { legs, start: legText(startCard).join(","), first: first ? legText(first).join(",") : "",
+      startArrived: startCard ? startCard.querySelectorAll(".check").length + [...startCard.querySelectorAll(".rollrow > *")].filter(e => /^Arrived\b/.test(e.textContent.trim())).length : -1 };
+  });
+  const checkLegs = async label => {
+    const p = await legPlacement();
+    ok(`${label}: there is a leg after the first to check`, p.legs.length > 0, "the open trip has fewer than three stops, so nothing was examined");
+    ok(`${label}: every later leg draws on the card of the stop it reaches, worded for the stop it left, and that card draws no other leg`,
+      p.legs.length > 0 && p.legs.every(l => l.got === l.want), JSON.stringify(p.legs.filter(l => l.got !== l.want)));
+    ok(`${label}: each sits above that card's Arrived row`, p.legs.length > 0 && p.legs.every(l => l.above), JSON.stringify(p.legs.filter(l => !l.above).map(l => l.leg)));
+    ok(`${label}: the card of the first stop reached draws no leg (its leg rolls from the start card)`, p.first === "", p.first);
+    ok(`${label}: the start card carries Rolling or Rolled only: no Leave, no Left, no Arrived`, /^(Rolling|Rolled \d+:\d\d [AP]M)$/.test(p.start) && p.startArrived === 0, p.start + " / Arrived parts: " + p.startArrived);
+    return p;
+  };
   let sc = await stopCards();
   eq("start card (of home, carmel, home-return): the first leg's stamp reads Rolled 12:57 PM here, with Wheels up and no Arrived row",
     [sc.map(c => c.stop).join(","), sc[0].stamps, sc[0].wheels, sc[0].arrivedRow].join(" / "), "home,carmel,home-return / Rolled 12:57 PM / 1 / 0");
-  eq("Carmel card: Arrived, then the Rolling button for the drive home", [sc[1].arrivedRow, sc[1].stamps].join(" / "), "1 / Rolling");
-  eq("last card: Arrived only, no Rolling and no stamp row", [sc[2].arrivedRow, sc[2].rows, sc[2].stamps].join(" / "), "1 / 0 / ");
+  eq("Carmel card: its Arrived row, and nothing about the drive home", sc[1].order, "arrived-row");
+  eq("last card: the Leave Carmel button, above its Arrived row", sc[2].order, "Leave Carmel > arrived-row");
   eq("the stamp still feeds Day 1's stats from its old key", await page.evaluate(() => { const r = dayStats(1); return (r && r.rolled ? fmtTime(r.rolled) : "none") + " " + Object.keys(T().log.rolled).join(","); }), "12:57 PM carmel");
+  /* a trip in progress: arrived at Carmel, the drive home not started. The button for that leg is on the NEXT card. */
+  ok("the Carmel card's Arrived row is there to tap", await tapIn("carmel", ".check"));
+  sc = await stopCards();
+  eq("Carmel arrived: the Arrived row, then the Arrived time, and still no leg on the Carmel card", sc[1].order, "arrived-row > Arrived <time>");
+  eq("…stored under the stop reached", await page.evaluate(() => Object.keys(T().log.arrivedAt).join(",") + " " + !!T().log.arrived.carmel), "carmel true");
+  await checkLegs("Carmel in progress (arrived, drive home not started)");
   for (const w of [390, 1194]) {
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
     await page.evaluate(() => document.querySelector("#page-trip .tripstop").scrollIntoView({ block: "start" }));
     await page.waitForTimeout(300);
-    await shot(page, `w${w}-9-rolling-carmel.png`);
-    await noTilde(`${w} Carmel stops with a Rolled stamp`);
+    await shot(page, `w${w}-16-left-carmel-in-progress.png`);
+    await noTilde(`${w} Carmel stops, drive home not started`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  /* tapping Rolling on the Carmel card stamps the leg home under the stop it reaches — the pre-v10 key */
-  await cardOf("carmel").locator(".rollrow button.btn", { hasText: "Rolling" }).click();
+  /* tapping Leave Carmel on the last card stamps the leg home under the stop it reaches: the key v20 wrote */
+  const beforeTap = await storedTrip();
+  ok("the Leave Carmel button is there to tap, on the last card", await tapIn("home-return", ".rollrow button.btn", "Leave Carmel"));
   sc = await stopCards();
-  const afterTap = JSON.parse(await rolledLog());
-  eq("Rolling tapped on the Carmel card writes log.rolled[home-return] and nothing else", Object.keys(afterTap).join(",") + " " + afterTap.carmel, "carmel,home-return 2026-11-28T12:57");
-  ok("…and the pill appears on the Carmel card, not on the last card", /^Rolled \d/.test(sc[1].stamps) && sc[2].stamps === "", JSON.stringify(sc.map(c => c.stamps)));
-  /* editing that pill on the Carmel card edits the same key */
-  await cardOf("carmel").locator(".chipbtn", { hasText: "Rolled" }).click();
-  await cardOf("carmel").locator(".stampEd input").fill("13:05");
-  await cardOf("carmel").locator(".stampEd .btn.go").click();
+  const afterTapTrip = await storedTrip();
+  eq("Leave Carmel tapped writes log.rolled[home-return] and no other stamp", Object.keys(afterTapTrip.log.rolled).sort().join(",") + " " + afterTapTrip.log.rolled.carmel, "carmel,home-return 2026-11-28T12:57");
+  delete afterTapTrip.log.rolled["home-return"];
+  eq("…and nothing else in the stored trip changes", JSON.stringify(afterTapTrip), JSON.stringify(beforeTap));
+  ok("…and the pill appears on the last card as Left Carmel <time>, not on the Carmel card", /^Left Carmel \d+:\d\d [AP]M$/.test(sc[2].stamps) && !/Left|Leave|Roll/.test(sc[1].stamps), JSON.stringify(sc.map(c => c.stamps)));
+  await checkLegs("Carmel, drive home stamped");
+  /* editing that pill on the last card edits the same key */
+  ok("the Left Carmel pill opens its editor", await tapIn("home-return", ".chipbtn", "Left Carmel"));
+  ok("…which saves a new time", await setStamp("home-return", "13:05"));
   const afterEdit = JSON.parse(await rolledLog());
-  eq("editing the pill on the Carmel card rewrites log.rolled[home-return] only", [afterEdit["home-return"].slice(11), afterEdit.carmel].join(" "), "13:05 2026-11-28T12:57");
-  /* Arrived on the Carmel card: its time sits ahead of the Rolled pill */
-  await cardOf("carmel").locator(".check").click();
-  sc = await stopCards();
-  ok("Carmel arrived: the Arrived time, then the Rolled pill, on the Carmel card", /^Arrived \d+:\d\d [AP]M \| Rolled 1:05 PM$/.test(sc[1].stamps), sc[1].stamps);
-  eq("…stored under the stop reached", await page.evaluate(() => Object.keys(T().log.arrivedAt).join(",") + " " + !!T().log.arrived.carmel), "carmel true");
+  eq("editing the pill on the last card rewrites log.rolled[home-return] only", [String(afterEdit["home-return"] || "").slice(11), afterEdit.carmel].join(" "), "13:05 2026-11-28T12:57");
   /* clearing the start card's pill clears the first leg's stamp; Rolling there writes it back under carmel */
-  await cardOf("home").locator(".chipbtn", { hasText: "Rolled" }).click();
-  await cardOf("home").locator(".stampEd .btn").nth(1).click();
+  ok("the start card's Rolled pill opens its editor", await tapIn("home", ".chipbtn", "Rolled"));
+  ok("…which has a Clear button", await tapIn("home", ".stampEd .btn", "Clear"));
   sc = await stopCards();
   eq("Clear on the start card removes log.rolled[carmel] and the Rolling button returns there", Object.keys(JSON.parse(await rolledLog())).join(",") + " / " + sc[0].stamps, "home-return / Rolling");
-  await cardOf("home").locator(".rollrow button.btn", { hasText: "Rolling" }).click();
+  ok("the start card's Rolling button is there to tap", await tapIn("home", ".rollrow button.btn", "Rolling"));
   sc = await stopCards();
   ok("Rolling tapped on the start card writes log.rolled[carmel], never a key for the start", Object.keys(JSON.parse(await rolledLog())).join(",") === "carmel,home-return" && /^Rolled \d/.test(sc[0].stamps), (await rolledLog()) + " " + sc[0].stamps);
   /* a start stop that carries old Arrived data still shows no Arrived row and no Arrived time */
   await page.evaluate(() => { const t = T(); t.log.arrived.home = true; t.log.arrivedAt.home = "2026-11-28T09:00"; renderTripStops(); });
   sc = await stopCards();
   ok("a start stop with stored Arrived data still shows neither the row nor the time", sc[0].arrivedRow === 0 && !/Arrived/.test(sc[0].stamps), JSON.stringify(sc[0]));
-  /* last stop arrived: its Arrived time, still no Rolling */
-  await cardOf("home-return").locator(".check").click();
+  /* last stop arrived: the Left pill in its own row, the Arrived row, then the Arrived time in its own row */
+  ok("the last card's Arrived row is there to tap", await tapIn("home-return", ".check"));
   sc = await stopCards();
-  ok("last stop arrived: its Arrived time and nothing else", /^Arrived \d+:\d\d [AP]M$/.test(sc[2].stamps), sc[2].stamps);
-  /* the finished SF trip: Rolling sits on every card but the last */
+  eq("last stop arrived: Left Carmel, then the Arrived row, then the Arrived time, as two separate stamp rows", sc[2].order + " / " + sc[2].rows, "Left Carmel <time> > arrived-row > Arrived <time> / 2");
+  await checkLegs("Carmel, finished by hand");
+  /* the Carmel trip as seeded, with its real stamps: a finished trip's last card carries both, and (a fixture
+     check, not the rule) every stamp's own date is the date in the header of the card that draws it */
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.waitForTimeout(200);
+  const seededLegs = await checkLegs("Carmel as seeded (finished)");
+  ok("…and its drive home is stamped, so the last card reads Left, not Leave", seededLegs.legs.length > 0 && seededLegs.legs[seededLegs.legs.length - 1].stamped, JSON.stringify(seededLegs.legs));
+  sc = await stopCards();
+  eq("a finished trip's last card: the Left pill and the Arrived time in separate rows, the Arrived row between them", sc[sc.length - 1].order + " / " + sc[sc.length - 1].rows, "Left Carmel <time> > arrived-row > Arrived <time> / 2");
+  const dateCheck = await page.evaluate(() => {
+    const t = T(), stops = RT.stops, head = id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"] .sh .day').textContent, out = [];
+    stops.forEach((s, i) => {
+      if (!i) return;
+      const ro = t.log.rolled[s.id], ar = t.log.arrivedAt[s.id];
+      if (ro) out.push({ what: "leg into " + s.id, day: fmtDay(parseLocalISO(ro)), header: head(i > 1 ? s.id : stops[0].id) });
+      if (ar) out.push({ what: "arrived " + s.id, day: fmtDay(parseLocalISO(ar)), header: head(s.id) });
+    });
+    return out;
+  });
+  ok("Carmel fixture check: the seeded trip has stamps to compare", dateCheck.length > 0, "no stamps found");
+  ok("Carmel fixture check: each stamp's date is the date in its card's header", dateCheck.length > 0 && dateCheck.every(d => d.header.indexOf(d.day) >= 0), JSON.stringify(dateCheck.filter(d => d.header.indexOf(d.day) < 0)));
+  /* the finished SF trip as seeded: no later leg carries a stamp, so each is a Leave button on the card it reaches */
   await page.evaluate(() => openTrip("sf-2026"));
   await page.waitForTimeout(200);
   sc = await stopCards();
-  eq("sf-2026: Rolling on the first six cards, Arrived 9:11 AM alone on the last, no Arrived row on the start",
-    sc.map(c => c.stamps).join(" ; ") + " / " + sc.map(c => c.arrivedRow).join(""), "Rolling ; Rolling ; Rolling ; Rolling ; Rolling ; Rolling ; Arrived 9:11 AM / 0111111");
+  ok("sf-2026: Rolling on the start card with no Arrived row, an Arrived row on every other card", sc.length > 2 && sc[0].stamps === "Rolling" && sc.map(c => c.arrivedRow).join("") === "0" + "1".repeat(sc.length - 1), JSON.stringify(sc.map(c => [c.stop, c.stamps, c.arrivedRow])));
+  await checkLegs("sf-2026 as seeded");
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => document.querySelector('#page-trip .tripstop[data-stop="strobert"]').scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-16-left-sf-seeded.png`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* ledger #14: stamp every leg in the page (never saved), check the rule, then put the trip back */
+  const sfMem = await page.evaluate(() => JSON.stringify(state.trips["sf-2026"]));
+  const sfStored = JSON.stringify(await storedTrip());
+  await page.evaluate(() => { const t = T(); RT.stops.forEach((s, i) => { if (i > 0) t.log.rolled[s.id] = localISO(addDays(departDate(), RT.OFF[i] || 0)).slice(0, 10) + "T08:1" + (i % 10); }); renderTripStops(); });
+  const sfStamped = await checkLegs("sf-2026 with every leg stamped in the page");
+  ok("…and every one of those legs reads Left <stop> <time>", sfStamped.legs.length > 0 && sfStamped.legs.every(l => l.stamped && /^Left .+ \d+:\d\d [AP]M$/.test(l.got)), JSON.stringify(sfStamped.legs.map(l => l.got)));
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => document.querySelector('#page-trip .tripstop[data-stop="strobert"]').scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-16-left-sf-stamped.png`);
+    await noTilde(`${w} sf-2026 stops with every leg stamped`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(m => { state.trips["sf-2026"].log.rolled = JSON.parse(m).log.rolled; renderTripStops(); }, sfMem);
+  eq("…then put back: sf-2026 in memory and in storage is what it was", [await page.evaluate(() => JSON.stringify(state.trips["sf-2026"])) === sfMem, JSON.stringify(await storedTrip()) === sfStored].join(" "), "true true");
+  /* nothing is moved or migrated on load: open both trips, reload, and the stored trips are the same bytes */
+  await bootWith(null, null);
+  const bothTrips = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem("mileMarker_v1")); return JSON.stringify([s.trips["carmel-2026"], s.trips["sf-2026"]]); });
+  const bothLogs = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem("mileMarker_v1")); return JSON.stringify([s.trips["carmel-2026"].log, s.trips["sf-2026"].log]); });
+  const logsFresh = await bothLogs();
+  /* the first time a trip is opened its Spend rows are seeded (v20 does the same), so open both once before the whole-trip capture */
+  await page.evaluate(() => { openTrip("sf-2026"); openTrip("carmel-2026"); });
+  await page.waitForTimeout(200);
+  const storedOpened = await bothTrips();
+  await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active"); await page.waitForTimeout(250);
+  await page.evaluate(() => { openTrip("sf-2026"); openTrip("carmel-2026"); });
+  await page.waitForTimeout(200);
+  ok("open both trips, reload, open both again: the stored Carmel and sf-2026 trips are byte-identical", storedOpened.length > 2 && (await bothTrips()) === storedOpened);
+  ok("…and their stamps are the bytes the fresh install wrote, before any card was drawn", logsFresh.length > 2 && (await bothLogs()) === logsFresh);
   ok("no console errors on the stamp rows", errors.length === 0, errors.join(" | "));
 
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
@@ -2128,58 +2246,20 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel receipts", errors.length === 0, errors.join(" | "));
 
-  /* ---- (aa) the leave caption (v18): which day a departure belongs to. Display only. ---- */
-  console.log("\n(aa) leave caption above Rolling");
+  /* ---- (aa) the v18 leave caption is gone (v21) ----
+     Board ruling, Dec 11 2026: each later leg now sits on the card for the day it happened, so the
+     "Leave <stop> · <date> · Day n" caption that explained the old placement was removed, and the section
+     that asserted its text and dates was retired with it. What is left to prove is that it stays gone. */
+  console.log("\n(aa) no leave caption");
   errors.length = 0;
   await bootWith(null, null);
-  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: {} }; t.status = "planning"; save(state); renderAll(); });   /* before the drive home (v20) */
-  await page.waitForTimeout(300);
-  /* each card: its caption, what sits right after it, and the order of the stamp elements */
-  const leaveCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => {
-    const cap = c.querySelector(".leavecap"), nxt = cap ? cap.nextElementSibling : null, cs = cap ? getComputedStyle(cap) : null;
-    return { stop: c.getAttribute("data-stop"), caps: c.querySelectorAll(".leavecap").length, cap: cap ? cap.textContent : "",
-      next: nxt ? nxt.className + ":" + [...nxt.children].map(e => e.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join(",") : "",
-      order: [...c.children].filter(e => /check|rollrow|leavecap/.test(e.className)).map(e => /leavecap/.test(e.className) ? "caption" : /check/.test(e.className) ? "arrived-row" : [...e.children].map(x => x.textContent.trim().split(" ")[0]).join("+")).join(" > "),
-      header: c.querySelector(".sh .day").textContent,
-      style: cap ? [cap.classList.contains("sc"), cs.fontSize, cs.color === getComputedStyle(document.documentElement).getPropertyValue("--secondary").trim() || cs.color, cs.paddingBottom].join(" ") : "" };
-  }));
-  let lc = await leaveCards();
-  eq("Carmel card: the caption reads Leave Carmel · Mon Nov 30 · Day 3, directly above the Rolling button", lc[1].cap + " / " + lc[1].next, "Leave Carmel · Mon Nov 30 · Day 3 / rollrow:Rolling");
-  eq("…while the card's header still shows the arrival day", lc[1].header, "Day 1 · Sat Nov 28");
-  eq("the start card and the last card have no caption", lc[0].caps + " " + lc[2].caps + " / " + lc[0].order + " / " + lc[2].order, "0 0 / Rolling / arrived-row");
-  ok("the caption reuses the card's small-label style (.sc, 13px) with one spacing token of air below it", /^true 13px .* 4px$/.test(lc[1].style), lc[1].style);
-  /* tap Rolling: the caption stays, above the Rolled pill; the stamp is stored where it always was */
-  await cardOf("carmel").locator(".rollrow button.btn", { hasText: "Rolling" }).click();
-  lc = await leaveCards();
-  eq("after a tap the caption is still there, directly above the Rolled pill", lc[1].cap + " / " + lc[1].next, "Leave Carmel · Mon Nov 30 · Day 3 / rollrow:Rolled <time>");
-  eq("…and the tap wrote the same stored key as before", await page.evaluate(() => Object.keys(T().log.rolled).join(",")), "home-return");
-  /* arrive at Carmel: the Arrived row and its time stay under the header, ahead of the caption */
-  await cardOf("carmel").locator(".check").click();
-  lc = await leaveCards();
-  eq("Carmel arrived: Arrived row, Arrived time, then the caption, then the Rolled pill", lc[1].order, "arrived-row > Arrived > caption > Rolled");
-  for (const w of [390, 1194]) {
-    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
-    await page.evaluate(() => document.querySelector("#page-trip .tripstop").scrollIntoView({ block: "start" }));
-    await page.waitForTimeout(300);
-    await shot(page, `w${w}-14-leave-caption-carmel.png`);
-    await noTilde(`${w} Carmel stops with the leave caption`);
-  }
-  await page.setViewportSize({ width: 390, height: 844 });
-  /* the SF trip: every stop that is left says the NEXT day; a one-night stop is one day on */
-  await page.evaluate(() => openTrip("sf-2026"));
-  await page.waitForTimeout(300);
-  lc = await leaveCards();
-  eq("sf-2026, a one-night stop: Springfield (arrived Day 1 · Sun Sept 6) leaves on Mon Sept 7 · Day 2", lc[1].header + " / " + lc[1].cap, "Day 1 · Sun Sept 6 / Leave Springfield · Mon Sept 7 · Day 2");
-  eq("sf-2026: one caption per stop that is left, none on the start or the last card", lc.map(c => c.cap || "-").join(" | "),
-    "- | Leave Springfield · Mon Sept 7 · Day 2 | Leave Amarillo · Tue Sept 8 · Day 3 | Leave Holbrook · Wed Sept 9 · Day 4 | Leave Mom's · Thu Sept 10 · Day 5 | Leave Coalinga · Fri Sept 11 · Day 6 | -");
-  for (const w of [390, 1194]) {
-    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
-    await page.evaluate(() => document.querySelector('#page-trip .tripstop[data-stop="strobert"]').scrollIntoView({ block: "start" }));
-    await page.waitForTimeout(300);
-    await shot(page, `w${w}-14-leave-caption-sf.png`);
-  }
-  await page.setViewportSize({ width: 390, height: 844 });
-  ok("no console errors on the leave caption", errors.length === 0, errors.join(" | "));
+  const capLeft = await page.evaluate(() => Object.keys(state.trips).map(id => { openTrip(id); return { id, caps: document.querySelectorAll(".leavecap").length, cards: document.querySelectorAll("#page-trip .tripstop").length }; }));
+  ok("every seeded trip was opened and drew its stop cards", capLeft.length > 0 && capLeft.every(c => c.cards > 0), JSON.stringify(capLeft));
+  ok("no trip draws a .leavecap element", capLeft.length > 0 && capLeft.every(c => c.caps === 0), JSON.stringify(capLeft));
+  eq("leaveCaption() is no longer defined", await page.evaluate(() => typeof leaveCaption), "undefined");
+  const appSrc = readFileSync(join(ROOT, "index.html"), "utf8");
+  ok("the page source carries neither the class nor the function", appSrc.length > 0 && !/leavecap|leaveCaption/i.test(appSrc));
+  ok("no console errors with the caption gone", errors.length === 0, errors.join(" | "));
 
   /* ---- (ab) the drive home (v20): two more sessions and the home-leg times, delivered once ---- */
   console.log("\n(ab) Carmel drive home");
@@ -2232,7 +2312,8 @@ const run = async () => {
   eq("…with 34 min at its two chargers (18% of the day) and 155 min driving, nothing negative", hl.d3.split(" | ").slice(4).join(" | ") + " / " + hl.sane, "34 | 18% | 2 | 155 / true,true,true,true,true");
   eq("Day 1's stamps are the phone's own, untouched, and Day 2 is still undriven", hl.day1 + " / " + hl.d1 + " / " + hl.d2, "2026-11-28T12:57 2026-11-28T16:05 / 12:57 PM | 4:05 PM / true");
   eq("Day 1 and Day 2 spend unchanged (962.92 and 441.37); Day 3 is lunch plus the two charges", hl.spend, "962.92 441.37 99.14");
-  ok("the stop cards show it: Carmel's Rolled 3:11 PM, the last card's Arrived 6:20 PM", /Rolled 3:11 PM/.test(hl.cards.split(" ; ")[1]) && hl.cards.split(" ; ")[2] === "Arrived 6:20 PM", hl.cards);
+  ok("the stop cards show it on the last card (v21): Left Carmel 3:11 PM, then Arrived 6:20 PM, and nothing about the drive home on the Carmel card",
+    hl.cards.split(" ; ")[2] === "Left Carmel 3:11 PM+Arrived 6:20 PM" && !/Left|Leave|Roll/.test(hl.cards.split(" ; ")[1]), hl.cards);
   /* once: a hand edit made after the patch survives a reload */
   await page.evaluate(() => { const t = T(); t.log.rolled["home-return"] = "2026-11-30T15:30"; t.log.arrivedAt["home-return"] = "2026-11-30T18:45"; save(state); });
   await page.reload(); await page.waitForSelector("#page-trip.active"); await page.waitForTimeout(250);
@@ -2286,7 +2367,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v20 · build 2026-11-30");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v21 · build 2026-12-11");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

@@ -218,7 +218,6 @@
   .tripstop .alt{display:inline-block;font-size:12px;font-weight:600;background:var(--fill);color:var(--secondary);border-radius:999px;padding:4px 10px;margin:4px 16px 2px;}
   .tripstop.done .nm{color:var(--secondary);}
   .tripstop .sc{font-size:13px;color:var(--secondary);padding:3px 16px 0;}
-  .tripstop .leavecap{padding-bottom:var(--s1);}   /* the "Leave … · Day n" caption: .sc's small label, a token of air above the Rolling button */
   .tripstop .bkrow{display:flex;align-items:center;gap:8px;padding:6px 16px 0;font-size:12px;font-weight:600;color:var(--secondary);text-transform:uppercase;letter-spacing:.04em;}
   .tripstop .bkrow .alt{margin:0;text-transform:none;letter-spacing:0;text-decoration:none;}
   .tripstop .hot{font-size:14px;font-weight:600;padding:3px 16px 0;}
@@ -614,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v20 · build 2026-11-30</div>
+  <div class="appver" id="appVer">Mile Marker v21 · build 2026-12-11</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -1358,8 +1357,17 @@
         inp.addEventListener("change",onDate);
         card.appendChild(dr);
       }
-      /* Arrived belongs to the stop you REACH, Rolling to the stop you LEAVE: the start has nothing to
-         arrive at, the last stop nothing to roll from. Display only — the stamps stay keyed as they were. */
+      /* Every stamp sits on the card for the day it happened (v21). The start card rolls the first leg
+         and has nothing to arrive at. Every later leg draws on the card of the stop it REACHES, above
+         that card's Arrived row. Placement is by leg position, never by a stamp's date. Display only —
+         the stamps stay keyed as they were. */
+      var nx=RT.stops[i+1]||null;
+      if(i===0&&nx)card.appendChild(stampRow(null,nx));
+      if(i>1){
+        var lr=stampRow(null,s,RT.stops[i-1]);
+        lr.style.padding="var(--s2) var(--s4) 0";   /* air above from the scale; the Arrived row below brings its own */
+        card.appendChild(lr);
+      }
       if(i>0){
         var row=el("div","check"+(arr?" on":""),'<span class="ring">✓</span><span><span class="ct">Arrived</span></span>');
         row.setAttribute("role","checkbox");row.setAttribute("tabindex","0");row.setAttribute("aria-checked",arr?"true":"false");
@@ -1371,14 +1379,8 @@
         row.addEventListener("click",tog);
         row.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();tog();}});
         card.appendChild(row);
-      }
-      var nx=RT.stops[i+1]||null,sr=stampRow(i>0?s:null,null);   /* this stop's Arrived time, under the header's arrival day */
-      if(sr.childNodes.length)card.appendChild(sr);
-      if(nx){
-        /* the leg out belongs to the day the NEXT stop is reached — on a stay that is not the day in this card's
-           header, so say it. The start card's header and Wheels up row already give its leave day. */
-        if(i>0)card.appendChild(el("div","sc leavecap",esc(leaveCaption(i))));
-        card.appendChild(stampRow(null,nx));
+        var sr=stampRow(s,null);   /* this stop's Arrived time, under the header's arrival day */
+        if(sr.childNodes.length)card.appendChild(sr);
       }
       var btns=[];
       if(s.mapsUrl)btns.push('<a class="btn" href="'+esc(s.mapsUrl)+'">'+(s.hotel?"Hotel":(s.home?"Home":"Stop"))+' in Apple Maps</a>');
@@ -1389,20 +1391,18 @@
     });
     renderStats();
   }
-  function leaveCaption(i){   /* "Leave Carmel · Mon Nov 30 · Day 3": the stop being left, then the date and day of the leg that leaves it */
-    var s=RT.stops[i],off=RT.OFF[i+1]||0;
-    return "Leave "+(s.short||s.name||"")+" · "+fmtDay(addDays(departDate(),off))+" · Day "+(off+1);
-  }
-  /* One card's stamps: the Arrived time of the stop it shows (here), then Rolling / Rolled for the leg
-     that LEAVES it. That leg's stamp is stored under the stop it reaches (log.rolled[next.id]), exactly
-     as before v10 — only the card it is drawn on moved. here is null on the start card, next on the last. */
-  function stampRow(here,next){
+  /* One row of stamps. here: the Arrived time of the stop the card shows. next: the leg that REACHES
+     next, stored as it always was under the stop it reaches (log.rolled[next.id]). On the start card
+     that leg reads Rolling / Rolled. With from (the stop the leg leaves) it reads "Leave <from>" until
+     tapped, then "Left <from> <time>", and is drawn on next's own card. */
+  function stampRow(here,next,from){
     var t=T(),r=el("div","rollrow"),ro=next?t.log.rolled[next.id]:null,ar=here?t.log.arrivedAt[here.id]:null;
+    var left=from?(from.short||from.name||""):"";
     function chip(label,iso,key,s){
       var d=parseLocalISO(iso),b=el("button","chipbtn",esc(label)+" "+(d?esc(fmtTime(d)):"?"));b.type="button";b.setAttribute("aria-label",label+" time, tap to edit");
       b.addEventListener("click",function(){
-        var ed=el("span","stampEd",'<input type="time" aria-label="'+label+' time"><button class="btn go" type="button">Save</button><button class="btn" type="button">Clear</button>');
-        var inp=ed.querySelector("input");inp.value=String(iso).slice(11,16);b.replaceWith(ed);inp.focus();
+        var ed=el("span","stampEd",'<input type="time"><button class="btn go" type="button">Save</button><button class="btn" type="button">Clear</button>');
+        var inp=ed.querySelector("input");inp.setAttribute("aria-label",label+" time");inp.value=String(iso).slice(11,16);b.replaceWith(ed);inp.focus();
         ed.querySelector(".go").addEventListener("click",function(){if(/^\d\d:\d\d$/.test(inp.value)){t.log[key][s.id]=String(iso).slice(0,10)+"T"+inp.value;save(state);renderTripStops();}});
         ed.querySelectorAll(".btn")[1].addEventListener("click",function(){delete t.log[key][s.id];save(state);refreshStatus();renderTripStops();});
       });
@@ -1410,8 +1410,8 @@
     }
     if(ar)r.appendChild(chip("Arrived",ar,"arrivedAt",here));
     if(next){
-      if(ro)r.appendChild(chip("Rolled",ro,"rolled",next));
-      else{var rb=el("button","btn","Rolling");rb.type="button";rb.addEventListener("click",function(){t.log.rolled[next.id]=localISO(new Date());save(state);refreshStatus();renderTripStops();});r.appendChild(rb);}
+      if(ro)r.appendChild(chip(from?"Left "+left:"Rolled",ro,"rolled",next));
+      else{var rb=el("button","btn",from?esc("Leave "+left):"Rolling");rb.type="button";rb.addEventListener("click",function(){t.log.rolled[next.id]=localISO(new Date());save(state);refreshStatus();renderTripStops();});r.appendChild(rb);}
     }
     return r;
   }
