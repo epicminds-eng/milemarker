@@ -341,6 +341,7 @@
   .fsheet .frow .fl{font-size:16px;font-weight:600;}
   .fsheet .frow .fs{font-size:13px;color:var(--secondary);margin-top:2px;}
   .daterow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px 4px;}
+  .tripstop .daterow:last-child{padding-bottom:var(--s3);}   /* a start card that ends on Wheels up closes with the air a stamp row gives */
   .daterow label{font-size:16px;font-weight:600;}
   .daterow input{font-family:inherit;font-size:16px;padding:8px 10px;border:1px solid var(--sep);border-radius:10px;background:var(--cell);color:var(--label);}
   .bk{fill:#F5F3EE;stroke:#9AA0A6;stroke-width:1.2;}
@@ -613,7 +614,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v24 · build 2026-12-11</div>
+  <div class="appver" id="appVer">Mile Marker v25 · build 2026-12-12</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -763,10 +764,16 @@
     state.trips[t.id]=t;save(state);
     return t;
   }
+  /* A trip is finished when it has more than one live stop and the last live stop is arrived. Read from the
+     stops and the log every time, never from the stored status (which stays "done" after an un-tick). */
+  function tripFinished(t){
+    if(!t)return false;
+    var st=liveStops(t);
+    return st.length>1&&!!t.log.arrived[st[st.length-1].id];
+  }
   function tripStatus(t){   /* Live on the first Rolling stamp, Done when the last stop is Arrived */
     if(!t)return "planning";
-    var st=liveStops(t);
-    if(st.length>1&&t.log.arrived[st[st.length-1].id])return "done";
+    if(tripFinished(t))return "done";
     var rolled=false;Object.keys(t.log.rolled).forEach(function(k){if(t.log.rolled[k])rolled=true;});
     if(rolled&&t.status!=="done")return "live";
     return t.status==="done"?"done":(t.status==="live"?"live":"planning");
@@ -1333,6 +1340,7 @@
       wrap.appendChild(el("div","card","<div class=\"empty\">No stops on this trip yet. The Stops sheet arrives in Build 4.</div>"));
       renderStats();return;
     }
+    var fin=tripFinished(t);
     RT.stops.forEach(function(s,i){
       var arr=!!t.log.arrived[s.id];
       var dt=addDays(departDate(),RT.OFF[i]||0);
@@ -1360,10 +1368,12 @@
       /* Every stamp sits on the card for the day it happened (v21). The start card rolls the first leg
          and has nothing to arrive at. Every later leg draws on the card of the stop it REACHES, above
          that card's Arrived row. Placement is by leg position, never by a stamp's date. Display only —
-         the stamps stay keyed as they were. */
+         the stamps stay keyed as they were.
+         A finished trip (v25) draws a leg only when it has a stored time: no Rolling, no Leave. The row is
+         skipped, never appended empty. A trip that is not finished draws every leg. */
       var nx=RT.stops[i+1]||null;
-      if(i===0&&nx)card.appendChild(stampRow(null,nx));
-      if(i>1){
+      if(i===0&&nx&&(!fin||t.log.rolled[nx.id]))card.appendChild(stampRow(null,nx));
+      if(i>1&&(!fin||t.log.rolled[s.id])){
         var lr=stampRow(null,s,RT.stops[i-1]);
         lr.style.padding="var(--s2) var(--s4) 0";   /* air above from the scale; the Arrived row below brings its own */
         card.appendChild(lr);
@@ -1401,10 +1411,12 @@
     function chip(label,iso,key,s){
       var d=parseLocalISO(iso),b=el("button","chipbtn",esc(label)+" "+(d?esc(fmtTime(d)):"?"));b.type="button";b.setAttribute("aria-label",label+" time, tap to edit");
       b.addEventListener("click",function(){
-        var ed=el("span","stampEd",'<input type="time"><button class="btn go" type="button">Save</button><button class="btn" type="button">Clear</button>');
+        /* a finished trip can change a time, never remove one: there the editor is Save only (v25) */
+        var ed=el("span","stampEd",'<input type="time"><button class="btn go" type="button">Save</button>'+(tripFinished(t)?'':'<button class="btn" type="button">Clear</button>'));
         var inp=ed.querySelector("input");inp.setAttribute("aria-label",label+" time");inp.value=String(iso).slice(11,16);b.replaceWith(ed);inp.focus();
         ed.querySelector(".go").addEventListener("click",function(){if(/^\d\d:\d\d$/.test(inp.value)){t.log[key][s.id]=String(iso).slice(0,10)+"T"+inp.value;save(state);renderTripStops();}});
-        ed.querySelectorAll(".btn")[1].addEventListener("click",function(){delete t.log[key][s.id];save(state);refreshStatus();renderTripStops();});
+        var clr=ed.querySelectorAll(".btn")[1];
+        if(clr)clr.addEventListener("click",function(){delete t.log[key][s.id];save(state);refreshStatus();renderTripStops();});
       });
       return b;
     }

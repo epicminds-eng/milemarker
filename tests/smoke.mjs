@@ -160,10 +160,14 @@ const REST = {
    town). It was the first time Stats and Spend moved since v7, so the separate "still v7's" check and its
    SF_V7_PARTS list were retired with that ruling: nothing was left for them to guard. Before the re-pin every
    changed line of Trip, Stats and Spend differed by that label alone, every number in them was identical, and the
-   stored JSON matched once the revision and that stop's short were masked. */
+   stored JSON matched once the revision and that stop's short were masked.
+   v25 re-pinned the two Trip parts only, by board ruling (Dec 11 2026: a finished trip draws no row for a leg with
+   no stamp). Before the re-pin the Trip text at each width differed from the v24 capture only by removed lines,
+   one "Rolling" and one "Leave <stop>" per later leg; Stats, Spend, the stored JSON and the active part were
+   byte-identical. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "48f362c4e5d074144696dc581ba3ca3bfe2d18e5fc3e4e2cf63ab4aa0af7ea61";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "ea3e592bdb97", "w390.stats": "c671ee848406", "w390.spend": "6893244d4c1a", "w390.json": "1fa571ddbc43", "w1194.active": "7219c6240efb", "w1194.trip": "19321358c6f3", "w1194.stats": "c671ee848406", "w1194.spend": "6893244d4c1a", "w1194.json": "1fa571ddbc43"};
+const SF_PIN = "c549de7da8f01f573cbcf7a0e0a4d914688fd516fde9a6137edfc086b3851b35";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "d78d821cfc93", "w390.stats": "c671ee848406", "w390.spend": "6893244d4c1a", "w390.json": "1fa571ddbc43", "w1194.active": "7219c6240efb", "w1194.trip": "8ba4107b06fe", "w1194.stats": "c671ee848406", "w1194.spend": "6893244d4c1a", "w1194.json": "1fa571ddbc43"};
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
   const out = {};
@@ -1641,22 +1645,24 @@ const run = async () => {
   }, [id, hhmm]);
   /* THE RULE, read from whatever trip is open. One entry per leg after the first: what the leg must read
      ("Leave <stop left>", or "Left <stop left> <time>" once stamped) and what the card of the stop it reaches
-     actually draws apart from its own Arrived time. */
+     actually draws apart from its own Arrived time. v25: on a finished trip (more than one stop, the last one
+     arrived; read here from the stops and the log, not from the app's own helper) a leg with no stored time
+     must draw nothing, on the start card too. */
   const legPlacement = () => page.evaluate(() => {
     const t = T(), stops = RT.stops, card = id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
     const legText = c => !c ? ["(no card)"] : [...c.children].filter(e => e.classList.contains("rollrow")).flatMap(e => [...e.children])
       .map(e => e.textContent.trim()).filter(x => !/^Arrived\b/.test(x));
-    const legs = [];
+    const finished = stops.length > 1 && !!t.log.arrived[stops[stops.length - 1].id], legs = [];
     for (let i = 2; i < stops.length; i++) {
       const from = stops[i - 1], to = stops[i], nm = from.short || from.name, iso = t.log.rolled[to.id];
-      const want = iso ? "Left " + nm + " " + fmtTime(parseLocalISO(iso)) : "Leave " + nm;
+      const want = iso ? "Left " + nm + " " + fmtTime(parseLocalISO(iso)) : (finished ? "" : "Leave " + nm);
       const reach = card(to.id), kids = reach ? [...reach.children] : [];
       const rowIdx = kids.findIndex(e => e.classList.contains("rollrow") && [...e.children].some(x => x.textContent.trim() === want));
       const checkIdx = kids.findIndex(e => e.classList.contains("check"));
       legs.push({ leg: from.id + ">" + to.id, want, got: legText(reach).join(","), above: rowIdx >= 0 && checkIdx >= 0 && rowIdx < checkIdx, stamped: !!iso });
     }
-    const startCard = card(stops[0].id), first = stops[1] ? card(stops[1].id) : null;
-    return { legs, start: legText(startCard).join(","), first: first ? legText(first).join(",") : "",
+    const startCard = card(stops[0].id), first = stops[1] ? card(stops[1].id) : null, firstIso = stops[1] ? t.log.rolled[stops[1].id] : null;
+    return { legs, finished, startWant: firstIso ? "Rolled " + fmtTime(parseLocalISO(firstIso)) : "", start: legText(startCard).join(","), first: first ? legText(first).join(",") : "",
       startArrived: startCard ? startCard.querySelectorAll(".check").length + [...startCard.querySelectorAll(".rollrow > *")].filter(e => /^Arrived\b/.test(e.textContent.trim())).length : -1 };
   });
   const checkLegs = async label => {
@@ -1664,9 +1670,12 @@ const run = async () => {
     ok(`${label}: there is a leg after the first to check`, p.legs.length > 0, "the open trip has fewer than three stops, so nothing was examined");
     ok(`${label}: every later leg draws on the card of the stop it reaches, worded for the stop it left, and that card draws no other leg`,
       p.legs.length > 0 && p.legs.every(l => l.got === l.want), JSON.stringify(p.legs.filter(l => l.got !== l.want)));
-    ok(`${label}: each sits above that card's Arrived row`, p.legs.length > 0 && p.legs.every(l => l.above), JSON.stringify(p.legs.filter(l => !l.above).map(l => l.leg)));
+    ok(`${label}: each leg that draws sits above that card's Arrived row`, p.legs.length > 0 && p.legs.every(l => l.want === "" || l.above), JSON.stringify(p.legs.filter(l => l.want !== "" && !l.above).map(l => l.leg)));
+    if (p.finished) ok(`${label}: finished, so a leg with no stored time draws nothing on the card it reaches`, p.legs.filter(l => !l.stamped).every(l => l.want === "" && l.got === ""), JSON.stringify(p.legs.filter(l => !l.stamped)));
     ok(`${label}: the card of the first stop reached draws no leg (its leg rolls from the start card)`, p.first === "", p.first);
-    ok(`${label}: the start card carries Rolling or Rolled only: no Leave, no Left, no Arrived`, /^(Rolling|Rolled \d+:\d\d [AP]M)$/.test(p.start) && p.startArrived === 0, p.start + " / Arrived parts: " + p.startArrived);
+    if (p.finished) ok(`${label}: finished, so the start card reads Rolled <time> when the first leg has one and nothing when it has none: no Rolling, no Leave, no Left, no Arrived`,
+      p.start === p.startWant && p.startArrived === 0, JSON.stringify([p.start, p.startWant]) + " / Arrived parts: " + p.startArrived);
+    else ok(`${label}: the start card carries Rolling or Rolled only: no Leave, no Left, no Arrived`, /^(Rolling|Rolled \d+:\d\d [AP]M)$/.test(p.start) && p.startArrived === 0, p.start + " / Arrived parts: " + p.startArrived);
     return p;
   };
   let sc = await stopCards();
@@ -1742,11 +1751,11 @@ const run = async () => {
   });
   ok("Carmel fixture check: the seeded trip has stamps to compare", dateCheck.length > 0, "no stamps found");
   ok("Carmel fixture check: each stamp's date is the date in its card's header", dateCheck.length > 0 && dateCheck.every(d => d.header.indexOf(d.day) >= 0), JSON.stringify(dateCheck.filter(d => d.header.indexOf(d.day) < 0)));
-  /* the finished SF trip as seeded: no later leg carries a stamp, so each is a Leave button on the card it reaches */
+  /* the finished SF trip as seeded: no leg has a stored time, so no card draws one (v25) */
   await page.evaluate(() => openTrip("sf-2026"));
   await page.waitForTimeout(200);
   sc = await stopCards();
-  ok("sf-2026: Rolling on the start card with no Arrived row, an Arrived row on every other card", sc.length > 2 && sc[0].stamps === "Rolling" && sc.map(c => c.arrivedRow).join("") === "0" + "1".repeat(sc.length - 1), JSON.stringify(sc.map(c => [c.stop, c.stamps, c.arrivedRow])));
+  ok("sf-2026: nothing to roll on the start card and no Arrived row there, an Arrived row on every other card", sc.length > 2 && sc[0].stamps === "" && sc.map(c => c.arrivedRow).join("") === "0" + "1".repeat(sc.length - 1), JSON.stringify(sc.map(c => [c.stop, c.stamps, c.arrivedRow])));
   await checkLegs("sf-2026 as seeded");
   for (const w of [390, 1194]) {
     await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
@@ -1786,6 +1795,120 @@ const run = async () => {
   ok("open both trips, reload, open both again: the stored Carmel and sf-2026 trips are byte-identical", storedOpened.length > 2 && (await bothTrips()) === storedOpened);
   ok("…and their stamps are the bytes the fresh install wrote, before any card was drawn", logsFresh.length > 2 && (await bothLogs()) === logsFresh);
   ok("no console errors on the stamp rows", errors.length === 0, errors.join(" | "));
+
+  /* ---- (ae) a finished trip draws only the stamps it has (v25) ----
+     Board ruling, Dec 11 2026: on a finished trip a leg with no stored time draws no row, on the start card
+     too; a leg with a stored time draws its chip as before; a stamp's editor there offers Save and no Clear.
+     "Finished" is more than one stop with the last one arrived, read from the stops and the log, never from
+     the stored status. A trip that is not finished draws what it drew before. Each fixture check below fails
+     by name when its fixture stops proving anything. */
+  console.log("\n(ae) a finished trip draws only the stamps it has");
+  errors.length = 0;
+  const legControls = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
+    stop: c.getAttribute("data-stop"),
+    buttons: [...c.querySelectorAll(".rollrow > button.btn")].map(e => e.textContent.trim()),
+    chips: [...c.querySelectorAll(".rollrow > .chipbtn")].map(e => e.textContent.trim()).filter(x => !/^Arrived\b/.test(x)),
+    emptyRows: [...c.querySelectorAll(".rollrow")].filter(r => !r.children.length).length,
+    arrivedRow: c.querySelectorAll(".check").length })));
+  const tripFacts = () => page.evaluate(() => {
+    const t = T(), st = RT.stops, last = st[st.length - 1];
+    return { ids: st.map(s => s.id), lastArrived: !!t.log.arrived[last.id], storedStatus: JSON.parse(localStorage.getItem("mileMarker_v1")).trips[t.id].status,
+      unstamped: st.filter((s, i) => i > 0 && !t.log.rolled[s.id]).map(s => s.id), stamped: st.filter((s, i) => i > 0 && !!t.log.rolled[s.id]).map(s => s.id) };
+  });
+  const editorButtons = id => page.evaluate(id => [...document.querySelectorAll('#page-trip .tripstop[data-stop="' + id + '"] .stampEd button')].map(b => b.textContent.trim()).join("+"), id);
+  const drawing = lc => JSON.stringify(lc.filter(c => c.buttons.length || c.chips.length || c.emptyRows).map(c => [c.stop, c.chips.join("+"), c.buttons.join("+"), c.emptyRows]));
+  const shotCard = async (id, name, tilde) => {
+    for (const w of [390, 1194]) {
+      await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+      await page.evaluate(id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]').scrollIntoView({ block: "start" }), id);
+      await page.waitForTimeout(300);
+      await shot(page, `w${w}-17-${name}.png`);
+      if (tilde) await noTilde(`${w} ${tilde}`);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+  };
+  /* 1. the SF trip on a fresh install: finished, and no leg has a stored time */
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("sf-2026"));
+  await page.waitForTimeout(200);
+  let tf = await tripFacts(), lc = await legControls();
+  ok("sf-2026 fixture: finished (more than one stop, the last one arrived) with at least one leg that has no stored time", tf.ids.length > 1 && tf.lastArrived && tf.unstamped.length > 0, JSON.stringify(tf));
+  eq("sf-2026: no card draws a Rolling or Leave button, a leg chip, or an empty stamp row", drawing(lc), "[]");
+  ok("sf-2026: the start card has no Arrived row and every later card still has one", lc.length > 1 && lc.map(c => c.arrivedRow).join("") === "0" + "1".repeat(lc.length - 1), JSON.stringify(lc.map(c => [c.stop, c.arrivedRow])));
+  await shotCard(tf.ids[0], "finished-sf-start", "finished sf-2026 stops");
+  await shotCard(tf.ids[Math.min(3, tf.ids.length - 1)], "finished-sf-middle");
+  await shotCard(tf.ids[tf.ids.length - 1], "finished-sf-last");
+  /* 3. a marker time planted on one later leg: that leg alone draws, and its editor can change the time but not remove it */
+  const pick = await page.evaluate(() => { const st = RT.stops, i = Math.min(3, st.length - 1); return i > 1 ? { id: st[i].id, from: st[i - 1].short || st[i - 1].name } : null; });
+  ok("sf-2026 fixture: there is a later leg to plant a time on", !!pick, "fewer than three stops");
+  await page.evaluate(id => { T().log.rolled[id] = "2099-01-02T03:04"; save(state); renderTripStops(); }, pick.id);
+  lc = await legControls();
+  eq("a time planted on one leg of a finished trip: that leg alone draws, as Left <stop left> <time> on the card it reaches", drawing(lc), JSON.stringify([[pick.id, "Left " + pick.from + " 3:04 AM", "", 0]]));
+  ok("…above that card's Arrived row", ((await legPlacement()).legs.find(l => l.leg.split(">")[1] === pick.id) || {}).above === true);
+  ok("…and its chip opens the editor", await tapIn(pick.id, ".chipbtn", "Left " + pick.from));
+  eq("on a finished trip the leg's editor offers Save and no Clear", await editorButtons(pick.id), "Save");
+  ok("…which saves a new time", await setStamp(pick.id, "05:06"));
+  eq("Save writes the new time under the same stored key, keeping the stamp's date, and no other leg gains a time", JSON.stringify((await storedTrip()).log.rolled), JSON.stringify({ [pick.id]: "2099-01-02T05:06" }));
+  const lastId = tf.ids[tf.ids.length - 1];
+  ok("sf-2026 fixture: the last card has an Arrived time to open", await tapIn(lastId, ".chipbtn", "Arrived"));
+  eq("on a finished trip the Arrived time's editor offers Save and no Clear", await editorButtons(lastId), "Save");
+  await page.evaluate(() => renderTripStops());
+  if (SHOTS_ON) for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => renderTripStops());
+    await tapIn(pick.id, ".chipbtn", "Left " + pick.from);
+    await page.evaluate(id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]').scrollIntoView({ block: "center" }), pick.id);
+    await page.waitForTimeout(300);
+    await shot(page, `w${w}-17-finished-planted-editor.png`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* 2. the Carmel trip as seeded: finished, the first leg has no stored time and the drive home has one */
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("carmel-2026"));
+  await page.waitForTimeout(200);
+  tf = await tripFacts(); lc = await legControls(); sc = await stopCards();
+  ok("Carmel as seeded, fixture: finished, no stored time for the first leg, a stored time for the drive home", tf.lastArrived && tf.unstamped.indexOf(tf.ids[1]) >= 0 && tf.stamped.indexOf(tf.ids[tf.ids.length - 1]) >= 0, JSON.stringify(tf));
+  eq("Carmel as seeded: the start card keeps Wheels up and draws no stamp row and no button", [sc[0].wheels, sc[0].rows, sc[0].stamps].join(" / "), "1 / 0 / ");
+  eq("…and the last card still reads Left Carmel, above its Arrived row, then the Arrived time", sc[sc.length - 1].order, "Left Carmel <time> > arrived-row > Arrived <time>");
+  const startAir = await page.evaluate(() => {
+    const c = document.querySelector("#page-trip .tripstop"), inp = c.querySelector(".daterow input"), probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;visibility:hidden;height:var(--s3)"; document.body.appendChild(probe);
+    const token = probe.getBoundingClientRect().height; probe.remove();
+    return { token, air: c.getBoundingClientRect().bottom - inp.getBoundingClientRect().bottom, lastIsDate: c.lastElementChild.classList.contains("daterow") };
+  });
+  /* measured in layout pixels at 2x, so allow half a pixel of rounding */
+  ok("…and that start card ends on Wheels up with the scale's --s3 of air below the input", startAir.lastIsDate && startAir.token > 0 && startAir.air >= startAir.token - 0.5, JSON.stringify(startAir));
+  await shotCard(tf.ids[0], "finished-carmel-seeded", "finished Carmel stops");
+  /* 4. the stored status is not what decides: tick the last Arrived, then un-tick it. The stored status stays
+        "done"; the trip is no longer finished, so its buttons must be back. */
+  await page.evaluate(() => { const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: { [RT.stops[1].id]: "2026-11-28T12:57" } }; t.status = "live"; save(state); refreshStatus(); renderTripStops(); });
+  tf = await tripFacts(); lc = await legControls();
+  const endId = tf.ids[tf.ids.length - 1];
+  const inProgress = drawing(lc);
+  ok("Carmel in progress, fixture: not finished, and the leg with no stored time draws its Leave button on the last card", !tf.lastArrived && tf.unstamped.length > 0 && lc[lc.length - 1].buttons.length === 1 && /^Leave /.test(lc[lc.length - 1].buttons[0]), inProgress);
+  ok("the last card's Arrived row is there to tick", await tapIn(endId, ".check"));
+  tf = await tripFacts(); lc = await legControls();
+  ok("last stop ticked: the trip is finished and every button for a leg with no stored time is gone, the final leg's on that same card included", tf.lastArrived && lc.every(c => c.buttons.length === 0 && c.emptyRows === 0), drawing(lc));
+  ok("…while the leg that has a stored time still draws its chip", lc[0].chips.length === 1 && /^Rolled \d+:\d\d [AP]M$/.test(lc[0].chips[0]), drawing(lc));
+  ok("the last card's Arrived row is there to un-tick", await tapIn(endId, ".check"));
+  tf = await tripFacts(); lc = await legControls();
+  ok("un-ticked, fixture: the last stop is not arrived and the stored status still reads done (without that, the next check proves nothing)", !tf.lastArrived && tf.storedStatus === "done", JSON.stringify(tf));
+  eq("un-ticked: the trip is not finished whatever its stored status says, so it draws exactly what it drew in progress", drawing(lc), inProgress);
+  await shotCard(tf.ids[0], "unticked-carmel-in-progress");
+  /* 5. a trip that is not finished keeps Clear, and Clear brings the button back */
+  ok("in progress: the start card's Rolled chip opens its editor", await tapIn(tf.ids[0], ".chipbtn", "Rolled"));
+  eq("in progress: the editor offers Save and Clear", await editorButtons(tf.ids[0]), "Save+Clear");
+  ok("…and Clear is there to tap", await tapIn(tf.ids[0], ".stampEd .btn", "Clear"));
+  lc = await legControls();
+  eq("in progress: Clear removes the stored time and the Rolling button returns on the start card", JSON.stringify((await storedTrip()).log.rolled) + " / " + lc[0].buttons.join("+") + " / " + lc[0].chips.join("+"), "{} / Rolling / ");
+  /* 6. drawing a finished trip writes nothing: both seeded trips keep the stamps the fresh install wrote */
+  await bootWith(null, null);
+  const stampsStored = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem("mileMarker_v1")); return JSON.stringify(["carmel-2026", "sf-2026"].map(id => { const l = s.trips[id].log; return [l.rolled, l.arrived, l.arrivedAt]; })); });
+  const stampsFresh = await stampsStored();
+  await page.evaluate(() => { openTrip("sf-2026"); openTrip("carmel-2026"); openTrip("sf-2026"); });
+  await page.waitForTimeout(200);
+  ok("opening both seeded trips writes no stamp: rolled, arrived and arrivedAt are byte-identical before and after", stampsFresh.length > 20 && (await stampsStored()) === stampsFresh, stampsFresh.length + " bytes before");
+  ok("no console errors on a finished trip's cards", errors.length === 0, errors.join(" | "));
 
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
   console.log("\n(w) Carmel road line and road miles");
@@ -2598,7 +2721,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v24 · build 2026-12-11");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v25 · build 2026-12-12");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
