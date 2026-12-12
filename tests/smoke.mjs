@@ -578,8 +578,10 @@ const run = async () => {
   await page.locator("#nav-back").click();
   await page.waitForSelector("#page-trips.active");
   const sfCard = (await sfCardLoc().innerText()).replace(/\n/g, " · ");
-  ok(`Trips card: Done · Sept 6 – … · ${sf.total.toLocaleString()} mi · 6 days`,
-    /Done/.test(sfCard) && /Sept 6 – …/.test(sfCard) &&
+  /* v30 (board ruling, Dec 12 2026): with no end date a finished trip's card ends on the day of its last arrival; built here from the stored trip */
+  const sfEnds = await page.evaluate(() => { const t = state.trips["sf-2026"], st = t.stops.filter(s => !s.retired), d = parseYMD(String(t.log.arrivedAt[st[st.length - 1].id]).slice(0, 10)); return fmtShort(parseYMD(t.departDate)) + " – " + fmtShort(d) + ", " + d.getFullYear(); });
+  ok(`Trips card: Done · ${sfEnds} · ${sf.total.toLocaleString()} mi · 6 days`,
+    /Done/.test(sfCard) && /^Sept 6 – \S+ \d+, \d{4}$/.test(sfEnds) && sfCard.indexOf(sfEnds) >= 0 &&
     new RegExp(`${sf.total.toLocaleString()} mi · 6 days · \\$`).test(sfCard), sfCard);
   ok("no console errors on the seeded SF trip", errors.length === 0, errors.join(" | "));
   await shot(page, "05-trips-sf.png");
@@ -2303,6 +2305,49 @@ const run = async () => {
   ok("no console errors on Stats", errors.length === 0, errors.join(" | "));
   });
 
+  /* ---- (ai) the trip card's end date (v30) ----
+     Board ruling, Dec 12 2026: a finished trip with no end date shows the day of its last arrival on its card,
+     when that day is on or after the depart date. The day is read from the stored local time as written, never
+     as an instant, so it is the same in every time zone. Display only. */
+  section("(ai) the trip card's end date", async () => {
+  errors.length = 0;
+  const cardDates = async (over, log) => {
+    const st = seed();
+    st.trips["t-fixture"] = { ...FIXTURE, status: "live", endDate: "", ...over, log: { arrived: {}, arrivedAt: {}, rolled: {}, ...log } };
+    await bootWith(st, null);
+    await page.waitForSelector("#page-trips.active");
+    return page.evaluate(() => document.querySelector('.trcard[data-trip="t-fixture"] .tdt').textContent.trim());
+  };
+  const done = { "s-stl": true, "s-kc": true };
+  eq("fixture: the trip leaves Sept 7 2026 and its last stop is s-kc", FIXTURE.departDate + " " + FIXTURE.stops[FIXTURE.stops.length - 1].id, "2026-09-07 s-kc");
+  eq("finished, no end date, last arrival two days on: the card ends on that day", await cardDates({}, { arrived: done, arrivedAt: { "s-kc": "2026-09-09T21:40" } }), "Sept 7 – Sept 9, 2026");
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-21-card-end-date.png`);
+    ok(`${w} the date line stays on one line above the figures, with no horizontal scroll`, await page.evaluate(() => { const c = document.querySelector('.trcard[data-trip="t-fixture"]'), d = c.querySelector(".tdt"), s = c.querySelector(".tst");
+      return d.getClientRects().length === 1 && d.getBoundingClientRect().bottom <= s.getBoundingClientRect().top + 0.5 && document.documentElement.scrollWidth <= document.documentElement.clientWidth; })); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  eq("an arrival on the depart date itself counts", await cardDates({}, { arrived: done, arrivedAt: { "s-kc": "2026-09-07T10:00" } }), "Sept 7 – Sept 7, 2026");
+  eq("a last arrival dated before departure shows no end", await cardDates({}, { arrived: done, arrivedAt: { "s-kc": "2026-09-05T10:00" } }), "Sept 7 – …");
+  eq("finished with no arrival time shows no end", await cardDates({}, { arrived: done }), "Sept 7 – …");
+  eq("a trip that is not finished shows no end, even with an earlier stop's time stored", await cardDates({}, { arrived: { "s-stl": true }, arrivedAt: { "s-stl": "2026-09-07T16:00" } }), "Sept 7 – …");
+  /* a trip of one stop is never finished, whatever old arrival data that stop carries */
+  eq("a one-stop trip shows no end, even when its only stop carries an arrival time", await cardDates({ stops: [FIXTURE.stops[0]], charges: [] }, { arrived: { "s-chi": true }, arrivedAt: { "s-chi": "2026-09-09T21:40" } }), "Sept 7 – …");
+  eq("a time late at night is that same day", await cardDates({}, { arrived: done, arrivedAt: { "s-kc": "2026-09-09T23:30" } }), "Sept 7 – Sept 9, 2026");
+  eq("a time just after midnight is that same day", await cardDates({}, { arrived: done, arrivedAt: { "s-kc": "2026-09-09T00:30" } }), "Sept 7 – Sept 9, 2026");
+  eq("a trip that has an end date keeps it, whatever its arrival time says", await cardDates({ endDate: "2026-09-12" }, { arrived: done, arrivedAt: { "s-kc": "2026-09-09T21:40" } }), "Sept 7 – Sept 12, 2026");
+  eq("a trip with no depart date still says so", await cardDates({ departDate: "" }, { arrived: done, arrivedAt: { "s-kc": "2026-09-09T21:40" } }), "No dates yet");
+  /* the seeded trips: SF has no end date and an arrival time for its last stop; Carmel has an end date */
+  await bootWith(null, null);
+  await toTrips();
+  const seeded = await page.evaluate(() => { const o = {}; ["sf-2026", "carmel-2026"].forEach(id => { const t = state.trips[id], st = t.stops.filter(s => !s.retired), last = st[st.length - 1];
+    o[id] = { card: document.querySelector('.trcard[data-trip="' + id + '"] .tdt').textContent.trim(), end: t.endDate, at: t.log.arrivedAt[last.id] || "", depart: t.departDate, stored: JSON.stringify(t) }; }); return o; });
+  const fmt = d => { const [y, m, dd] = d.split("-").map(Number); return ["Jan", "Feb", "Mar", "Apr", "May", "June", "July", "Aug", "Sept", "Oct", "Nov", "Dec"][m - 1] + " " + dd; };
+  ok("sf-2026 fixture: no end date, and an arrival time for the last stop on or after the depart date", seeded["sf-2026"].end === "" && seeded["sf-2026"].at.slice(0, 10) >= seeded["sf-2026"].depart, JSON.stringify([seeded["sf-2026"].end, seeded["sf-2026"].at]));
+  eq("sf-2026: the card ends on the day of its last arrival, built here from the stored time", seeded["sf-2026"].card, fmt(seeded["sf-2026"].depart) + " – " + fmt(seeded["sf-2026"].at.slice(0, 10)) + ", " + seeded["sf-2026"].at.slice(0, 4));
+  eq("carmel-2026: its own end date is what the card shows", seeded["carmel-2026"].card, fmt(seeded["carmel-2026"].depart) + " – " + fmt(seeded["carmel-2026"].end) + ", " + seeded["carmel-2026"].end.slice(0, 4));
+  eq("drawing the cards stored nothing: sf-2026 still has no end date", await page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")).trips["sf-2026"].endDate), "");
+  ok("no console errors on the trip card's end date", errors.length === 0, errors.join(" | "));
+  });
+
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
   section("(w) Carmel road line and road miles", async () => {
   errors.length = 0;
@@ -3123,7 +3168,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   section("(s) footer", async () => {
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v29 · build 2026-12-12");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v30 · build 2026-12-12");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
   });
 

@@ -650,7 +650,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v29 · build 2026-12-12</div>
+  <div class="appver" id="appVer">Mile Marker v30 · build 2026-12-12</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2938,11 +2938,19 @@
     (t.expenses||[]).forEach(function(x){if(x.date&&!have[x.id]&&!dis[x.id])spent+=+x.amount||0;});
     return{mi:mi,days:days,spent:spent};
   }
+  /* v30: a finished trip with no end date ends on the day of its last arrival, when that day is on or after
+     the depart date. The day is the first ten characters of the stored local time, never an instant parsed
+     from it. Display only: nothing is stored. Anything else has no end to show. */
+  function lastArrivalDay(t){
+    if(!tripFinished(t))return null;
+    var st=liveStops(t),d=String(t.log.arrivedAt[st[st.length-1].id]||"").slice(0,10);
+    return (isYMD(d)&&d>=t.departDate)?d:null;
+  }
   function tripDates(t){
     if(!isYMD(t.departDate))return "No dates yet";
-    var a=parseYMD(t.departDate);
-    if(!isYMD(t.endDate))return fmtShort(a)+" – …";
-    var b=parseYMD(t.endDate);
+    var a=parseYMD(t.departDate),end=isYMD(t.endDate)?t.endDate:lastArrivalDay(t);
+    if(!end)return fmtShort(a)+" – …";
+    var b=parseYMD(end);
     return fmtShort(a)+" – "+fmtShort(b)+", "+b.getFullYear();
   }
   function sortedTrips(){
