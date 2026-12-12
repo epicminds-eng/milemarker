@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v21 · build 2026-12-11</div>
+  <div class="appver" id="appVer">Mile Marker v22 · build 2026-12-11</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2230,7 +2230,12 @@
     /* the store is behind this device somewhere (a concurrent writer, or an older gist): queue a push so nothing is lost */
     var behind=Object.keys(LT).some(function(p){return LT[p]>0&&!skipPath(p)&&(RT2[p]===undefined||RT2[p]<LT[p]);});
     if(behind&&!SYNC.dirty){SYNC.dirty=true;SYNC.pending["(merge)"]=1;syncStore();}
-    if(changed)Object.keys(state.trips).forEach(function(id){normalizeTrip(state.trips[id]);});
+    if(changed){
+      Object.keys(state.trips).forEach(function(id){normalizeTrip(state.trips[id]);});
+      /* a stop is one leaf, so a merge that takes one from another device takes all of it: put the seed's
+         stops back on the SF trip, whatever revision either side says it is on */
+      if(state.trips[SF_TRIP_ID])seedStops(state.trips[SF_TRIP_ID],IMPORT_SF());
+    }
     return changed;
   }
   function syncPull(){   /* GET with If-None-Match → merge. Resolves {changed, from} */
@@ -2340,9 +2345,12 @@
      WAYPTS are split at their stop:<id> markers into per-leg Stop.route polylines, so the map draws the
      same road-following line sf-move draws. Stop.tz rides along as data — nothing reads it until Build 2.2.
      Pack items are NOT seeded here: sf-move's Pack tab is the Sort catalogue filtered by per-device `disp`,
-     so the catalogue below is code and the grouping arrives with an sf-move paste (mergeSfMove). */
+     so the catalogue below is code and the grouping arrives with an sf-move paste (mergeSfMove).
+     Since v22 the seed follows the Carmel rule: a stop with no hotel is city-level, with no detail line,
+     no note and no maps link. The "r2" on the revision is that Mile Marker-side change; the sf-move
+     revision it was lifted from is the same. */
   var SF_TRIP_ID="sf-2026";
-  var SF_SEED_REV="sf-move v118 a0489f4";
+  var SF_SEED_REV="sf-move v118 a0489f4 r2";
   /* the Sort catalogue, ids verbatim — mergeSfMove pairs these with the pasted `disp` to build pack.items */
   var SF_PACK_CATALOGUE=[
       ["g-bag","Gamer bag + current clubs"],["g-shoes","Golf shoes"],["g-gps","Golf GPS / rangefinder"],
@@ -2392,7 +2400,7 @@
   ];
   function IMPORT_SF(){
     var stops=[
-      {id:"start",name:"South Barrington, IL",short:"Start",lat:42.0914,lng:-88.1562,mi:0,miSrc:"manual",
+      {id:"start",name:"South Barrington, IL",short:"Start",lat:42.1,lng:-88.2,mi:0,miSrc:"manual",
        tz:"America/Chicago"},
       {id:"strobert",name:"Springfield, MO",short:"Springfield",lat:37.2440,lng:-93.2718,mi:505,miSrc:"manual",
        tz:"America/Chicago",overnight:true,nights:1,petFee:25,
@@ -2417,22 +2425,18 @@
        mapsUrl:"https://maps.apple.com/?address=2508%20Navajo%20Blvd%2C%20Holbrook%2C%20AZ%2086025",
        chargerQuery:"Tesla Supercharger Holbrook AZ",
        route:[[34.9381,-104.6825],[35.099215,-106.590972],[35.1697,-107.8909]]},
-      {id:"moms",name:"Sun Lakes, AZ",short:"Mom's",lat:33.22721,lng:-111.88610,mi:223,miSrc:"manual",
+      {id:"moms",name:"Sun Lakes, AZ",short:"Mom's",lat:33.2,lng:-111.9,mi:223,miSrc:"manual",
        tz:"America/Phoenix",overnight:true,nights:1,home:true,
-       mapsUrl:"https://maps.apple.com/?ll=33.22721,-111.88610&q=Mom%27s",
        route:[[35.0242,-110.6974],[34.2309,-111.3251]]},
       {id:"coalinga",name:"Coalinga, CA",short:"Coalinga",lat:36.2544,lng:-120.2372,mi:580,miSrc:"manual",
        tz:"America/Los_Angeles",overnight:true,nights:1,petFee:50,
        hotel:"Harris Ranch Inn · 24505 W Dorris Ave",
        detail:"Pet-friendly · 100 Supercharger stalls on site · check-in 4 PM–midnight",
-       note:"Non-refundable · Expedia #73541759098262",
        mapsUrl:"https://maps.apple.com/?address=24505%20W%20Dorris%20Ave%2C%20Coalinga%2C%20CA%2093210",
        chargerQuery:"Tesla Supercharger Harris Ranch Coalinga CA",
        route:[[33.6103,-114.5964],[34.0525,-118.3720],[35.3733,-119.0187],[35.6175,-119.6945]]},
-      {id:"sf",name:"San Francisco, CA",short:"SF",lat:37.7757,lng:-122.4400,mi:185,miSrc:"manual",
+      {id:"sf",name:"San Francisco, CA",short:"SF",lat:37.77,lng:-122.42,mi:185,miSrc:"manual",
        tz:"America/Los_Angeles",home:true,
-       detail:"1442A Grove St, SF 94117",
-       mapsUrl:"https://maps.apple.com/?address=1442A%20Grove%20St%2C%20San%20Francisco%2C%20CA%2094117",
        chargerQuery:"Tesla Supercharger San Francisco CA"}
     ];
     /* Supercharger sessions, sf-move's CHARGES verbatim. Nothing is planned any more — v109 fulfilled
@@ -2544,10 +2548,15 @@
      stamps and spend rows stay in the data. Idempotent — a second pass changes no leaf. */
   var SEED_STOP_FIELDS=["name","short","lat","lng","mi","miSrc","route","overnight","nights",
     "hotel","hotelUrl","mapsUrl","petFee","chargerQuery","home","backup","tz","detail","note"];
-  function applySeed(t){
-    var seed=IMPORT_SF(),i;
-    if(t.seedRev===seed.seedRev)return false;
-    var byId={};(t.stops||[]).forEach(function(s,k){byId[s.id]=k;});
+  /* The seed's stops written onto a stored trip, by id. Every definition field comes from the seed, and a
+     field the seed does not carry is deleted from the stored stop. A stop the seed no longer has is
+     retired: it keeps its id, name, stamps and flag, drops its detail, note and maps link, and its
+     coordinates go to one decimal (nothing reads a retired stop's position). It holds no values of its
+     own and a second pass changes nothing, so it is safe to run after anything that may have rewritten
+     a stop: a seed revision, or a sync merge that took a stop from another device. */
+  function seedStops(t,seed){
+    t.stops=t.stops||[];
+    var byId={};t.stops.forEach(function(s,k){byId[s.id]=k;});
     var seedIds={};
     seed.stops.forEach(function(ss){
       seedIds[ss.id]=true;
@@ -2559,11 +2568,21 @@
       });
       delete s.retired;
     });
-    t.stops.forEach(function(s){if(!seedIds[s.id])s.retired=true;});   /* kept, hidden, never deleted */
+    t.stops.forEach(function(s){   /* kept, hidden, never deleted */
+      if(seedIds[s.id])return;
+      s.retired=true;
+      delete s.detail;delete s.note;delete s.mapsUrl;
+      ["lat","lng"].forEach(function(f){if(typeof s[f]==="number"&&isFinite(s[f]))s[f]=Math.round(s[f]*10)/10;});
+    });
     /* the seed owns the itinerary order; retired stops keep their own order and sit after it, out of the way */
     var order={};seed.stops.forEach(function(ss,k){order[ss.id]=k;});
     t.stops=seed.stops.map(function(ss){return t.stops[byId[ss.id]];})
       .concat(t.stops.filter(function(s){return order[s.id]===undefined;}));
+  }
+  function applySeed(t){
+    var seed=IMPORT_SF(),i;
+    if(t.seedRev===seed.seedRev)return false;
+    seedStops(t,seed);
     function mergeById(list,rows){
       var at={};list.forEach(function(x,k){at[x.id]=k;});
       rows.forEach(function(r){

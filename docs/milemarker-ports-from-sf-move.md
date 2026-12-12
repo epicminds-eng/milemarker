@@ -1,6 +1,6 @@
 # Mile Marker — ports from sf-move (Sep 24, 2026)
 
-Source: epicminds-eng/sf-move. The seed is pinned in `IMPORT_SF.rev`. Seed history: 2.1 v107 0d8b246 · 2.2 v110 b2739ec · 2.3 v116 c04cb6c (trip complete) · 2.4 v118 a0489f4 (spend close-out). Lift the code from the named commits; never re-derive. Each item names the build that carries it.
+Source: epicminds-eng/sf-move. The seed is pinned in `IMPORT_SF.rev`. Seed history: 2.1 v107 0d8b246 · 2.2 v110 b2739ec · 2.3 v116 c04cb6c (trip complete) · 2.4 v118 a0489f4 (spend close-out) · r2 Dec 11 (Mile Marker-side revision). Lift the code from the named commits; never re-derive. Each item names the build that carries it.
 
 | # | Port | sf-move commit | Mile Marker build | Rule |
 |---|---|---|---|---|

@@ -46,10 +46,10 @@ const FIXTURE = {
   vehicle: { id: "v-my", type: "ev", name: "Model Y", kwhPerMi: 0.27, epaWhMi: 270 },
   types: [],
   stops: [
-    { id: "s-chi", name: "Chicago, IL", short: "Chicago", lat: 41.8781, lng: -87.6298, mi: 0, miSrc: "manual" },
+    { id: "s-chi", name: "Chicago, IL", short: "Chicago", lat: 41.9, lng: -87.6, mi: 0, miSrc: "manual" },
     { id: "s-stl", name: "St. Louis, MO", short: "St. Louis", lat: 38.627, lng: -90.1994, mi: 300, miSrc: "manual",
       overnight: true, nights: 1, hotel: "Test Inn" },
-    { id: "s-kc", name: "Kansas City, MO", short: "Kansas City", lat: 39.0997, lng: -94.5786, mi: 250, miSrc: "manual" }
+    { id: "s-kc", name: "Kansas City, MO", short: "Kansas City", lat: 39.1, lng: -94.6, mi: 250, miSrc: "manual" }
   ],
   waypts: [],
   charges: [
@@ -78,13 +78,13 @@ const buildTwoShapedState = () => ({
       vehicle: { id: "v-my", type: "ev", name: "Model Y", kwhPerMi: 0.27, epaWhMi: 270 },
       types: ["kane"],
       stops: [
-        { id: "start", name: "South Barrington, IL", short: "Start", lat: 42.0914, lng: -88.1562, mi: 0, miSrc: "manual" },
-        { id: "strobert", name: "Springfield, MO", short: "Springfield", lat: 37.244, lng: -93.2718, mi: 505, miSrc: "manual", overnight: true, nights: 1 },
+        { id: "start", name: "South Barrington, IL", short: "Start", lat: 42.1, lng: -88.2, mi: 0, miSrc: "manual" },
+        { id: "strobert", name: "Springfield, MO", short: "Springfield", lat: 37.2, lng: -93.3, mi: 505, miSrc: "manual", overnight: true, nights: 1 },
         { id: "amarillo", name: "Amarillo, TX", short: "Amarillo", lat: 35.222, lng: -101.8313, mi: 545, miSrc: "manual", overnight: true, nights: 1, hotel: "Hotel TBD" },
-        { id: "abq", name: "Albuquerque, NM", short: "Albuquerque", lat: 35.099215, lng: -106.590972, mi: 289, miSrc: "manual", overnight: true, nights: 1 },
-        { id: "moms", name: "Sun Lakes, AZ", short: "Mom's", lat: 33.22721, lng: -111.8861, mi: 465, miSrc: "manual", overnight: true, nights: 1, home: true },
-        { id: "la", name: "LA — Seychelle's", short: "LA", lat: 34.0525, lng: -118.372, mi: 380, miSrc: "manual", overnight: true, nights: 1, home: true },
-        { id: "sf", name: "San Francisco, CA", short: "SF", lat: 37.7757, lng: -122.44, mi: 385, miSrc: "manual", home: true }
+        { id: "abq", name: "Albuquerque, NM", short: "Albuquerque", lat: 35.1, lng: -106.6, mi: 289, miSrc: "manual", overnight: true, nights: 1 },
+        { id: "moms", name: "Sun Lakes, AZ", short: "Mom's", lat: 33.2, lng: -111.9, mi: 465, miSrc: "manual", overnight: true, nights: 1, home: true },
+        { id: "la", name: "Los Angeles, CA", short: "LA", lat: 34.1, lng: -118.4, mi: 380, miSrc: "manual", overnight: true, nights: 1, home: true },
+        { id: "sf", name: "San Francisco, CA", short: "SF", lat: 37.8, lng: -122.4, mi: 385, miSrc: "manual", home: true }
       ],
       waypts: [],
       charges: [
@@ -130,10 +130,10 @@ const REST = {
   vehicle: { id: "v-my", type: "ev", name: "Model Y", kwhPerMi: 0.27, epaWhMi: 270 },
   types: [],
   stops: [
-    { id: "r-home", name: "Start Town", short: "Start", lat: 37.77, lng: -122.42, mi: 0, miSrc: "manual" },
+    { id: "r-home", name: "Start Town", short: "Start", lat: 37.8, lng: -122.4, mi: 0, miSrc: "manual" },
     { id: "r-stay", name: "Stay Town", short: "Stay", lat: 36.54, lng: -121.91, mi: 120, miSrc: "manual",
       overnight: true, nights: 2, hotel: "Test Inn" },
-    { id: "r-back", name: "Start Town", short: "Back", lat: 37.77, lng: -122.42, mi: 120, miSrc: "manual" }
+    { id: "r-back", name: "Start Town", short: "Back", lat: 37.8, lng: -122.4, mi: 120, miSrc: "manual" }
   ],
   waypts: [], charges: [], expenses: [],
   spend: { entries: [], dismissed: {} },
@@ -153,11 +153,14 @@ const REST = {
    nothing else. v21 re-pinned them a third time, by board ruling (Dec 11 2026: each later leg sits on the card
    of the stop it reaches): the five captions and their Rolling buttons are gone, and each of those five legs is
    a "Leave <stop>" button one card down. The diff before the re-pin listed w390.trip and w1194.trip only.
-   The stored JSON, Stats and Spend parts are still v7's, and the suite says so separately. */
+   v22 re-pinned the stored JSON for the first time, with the two Trip parts, by board ruling (Dec 11 2026: the
+   SF seed follows the Carmel rule). Before the re-pin the stored JSON matched the v21 capture once the fields the
+   ruling names were masked, and the Trip text differed by two button lines and nothing else. Stats and Spend are
+   still v7's, and the suite says so separately. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "461e964feb85305d2a18b92607b7e23157bbde194e01c95f401711ee429faa21";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "a9564a21220e", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.trip": "5dbaa4e7d509", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};
-const SF_V7_PARTS = {"w390.active": "7219c6240efb", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "8b76cb7dd6a6", "w1194.active": "7219c6240efb", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "8b76cb7dd6a6"};   /* untouched since the v7 capture */
+const SF_PIN = "ff354e1f2f894a38dcf32900b00cec2880ea92697b9bf1905617681e55230995";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "aafb9217108e", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "73716e39face", "w1194.active": "7219c6240efb", "w1194.trip": "f7e2fc8149e7", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "73716e39face"};
+const SF_V7_PARTS = {"w390.active": "7219c6240efb", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w1194.active": "7219c6240efb", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0"};   /* active, Stats and Spend: untouched since the v7 capture */
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
   const out = {};
@@ -350,7 +353,7 @@ const run = async () => {
         if (l && l.miles > bm && l.miles <= RT.TOTAL) { bm = l.miles; best = c; } });
       return best ? best.id + "|" + best.name : "none"; })()
   }));
-  eq("seed revision recorded", sf.rev, "sf-move v118 a0489f4");
+  ok("the seed names its revision", typeof sf.rev === "string" && sf.rev.length > 0, String(sf.rev));
   eq("trip carries the seed revision", sf.seedRev, sf.rev);
   eq("TOTAL == the sum of IMPORT_SF's legs", sf.total, sf.seedTotal);
   eq("6 days", sf.days, 6);
@@ -676,7 +679,7 @@ const run = async () => {
     const t = state.trips["sf-2026"];
     return { rev: t.seedRev, back: ["seed-t1", "seed-t2", "seed-p3", "seed-m0"].filter(id => t.spend.entries.some(e => e.id === id)) };
   });
-  eq("the refresh ran", reseeded.rev, "sf-move v118 a0489f4");
+  eq("the refresh ran: a trip stored with an older revision is brought forward to the seed's", reseeded.rev, await page.evaluate(() => IMPORT_SF.rev));
   eq("no dismissed seed row came back with it", reseeded.back.join(","), "");
   eq("the map form of a named list is read too", await page.evaluate(() => listIds({ a: true, b: false, c: 1 }).join(",")), "a,c");
   if (await page.locator("#page-trip.active").count()) { await page.locator("#nav-back").click(); await page.waitForSelector("#page-trips.active"); }
@@ -744,7 +747,7 @@ const run = async () => {
       nodes: document.querySelectorAll("#nodeG circle.nd").length
     };
   });
-  eq("seedRev brought forward", ref.seedRev, "sf-move v118 a0489f4");
+  eq("seedRev brought forward to the seed's own revision", ref.seedRev, await page.evaluate(() => IMPORT_SF.rev));
   eq("abq + la retired", ref.retired, "abq,la");
   ok("retired stops are kept in the data", /abq/.test(ref.kept) && /la/.test(ref.kept), ref.kept);
   eq("route skips the retired stops", ref.route, "start,strobert,amarillo,holbrook,moms,coalinga,sf");
@@ -1493,14 +1496,16 @@ const run = async () => {
       cards: document.querySelectorAll("#page-trip .tripstop").length, badges: [...document.querySelectorAll("#page-trip .tripstop .sptag")].map(b => b.textContent).join(","),
       day2: stopForDay(2).id, rest2: isRestDay(2), tz: T().stops.map(x => x.tz).join(","),
       homes: seed.stops.filter(x => /^home/.test(x.id)).map(x => [x.name, !!x.mapsUrl, !!x.detail, !!x.hotel].join("/")).join(" "),
-      reuse: seed.stops.some(x => x.lat === sfHome.lat || x.lng === sfHome.lng), json: JSON.stringify(seed) };
+      samePoint: seed.stops.filter(x => /^home/.test(x.id)).every(x => x.lat === sfHome.lat && x.lng === sfHome.lng), json: JSON.stringify(seed) };
   });
   eq("seeded trip: two legs, three days, total = the sum of its legs", cSeed.legs + " / " + cSeed.days + " / " + cSeed.total, "2 / 3 / " + cSeed.sum);
   eq("…stops home → carmel → home-return, all Pacific time", cSeed.ids + " " + cSeed.tz, "home,carmel,home-return America/Los_Angeles,America/Los_Angeles,America/Los_Angeles");
   eq("…both legs are 123 road miles with the road badge (v11)", cSeed.src + " " + cSeed.badges, "osrm:123,osrm:123 road,road");
   eq("…three stop cards, and Day 2 is a rest day at Carmel", cSeed.cards + " " + cSeed.day2 + " " + cSeed.rest2, "3 carmel true");
   eq("…both home stops are city-level only: no maps link, detail or hotel", cSeed.homes, "San Francisco, CA/false/false/false San Francisco, CA/false/false/false");
-  ok("…and do not reuse IMPORT_SF's San Francisco coordinates", cSeed.reuse === false);
+  /* v22, board ruling Dec 11 2026: the old "never reuse IMPORT_SF's coordinates" check is retired, because the SF
+     trip's home stop now sits on this same city-level point */
+  ok("…and the SF trip's home stop sits on the same city-level point (v22)", cSeed.samePoint === true);
   ok("no tilde, no long number and no confirmation wording in any IMPORT_CARMEL string", cSeed.json.indexOf("~") < 0 && !/\d{7,}/.test(cSeed.json) && !/confirm|itinerary/i.test(cSeed.json), cSeed.json.slice(0, 80));
   const hotelRow = async () => {
     await page.evaluate(() => { openTrip("carmel-2026"); document.getElementById("nav-spend").click(); });
@@ -1965,7 +1970,7 @@ const run = async () => {
   /* fewer than two stops: today's whole-map view */
   const few = await page.evaluate(() => {
     const mk = (id, stops) => { state.trips[id] = normalizeTrip({ id, name: id, status: "planning", departDate: "2026-12-05", endDate: "", stops }); };
-    mk("t-none", []); mk("t-one", [{ id: "only", name: "Carmel, CA", short: "Carmel", lat: 36.54, lng: -121.91, mi: 0 }]);
+    mk("t-none", []); mk("t-one", [{ id: "only", name: "Carmel, CA", short: "Carmel", lat: 36.5, lng: -121.9, mi: 0 }]);
     const out = [];
     for (const id of ["t-none", "t-one"]) { openTrip(id); out.push([Z.s, Z.tx, Z.ty].join(",") + " " + atHome() + " " + document.getElementById("mapReset").classList.contains("show")); }
     delete state.trips["t-none"]; delete state.trips["t-one"]; openTrip("sf-2026"); save(state);
@@ -2353,6 +2358,154 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the drive home", errors.length === 0, errors.join(" | "));
 
+  /* ---- (ac) the SF seed follows the Carmel rule (v22) ----
+     Board ruling, Dec 11 2026: a stop with no hotel is city-level, with no detail line, no note and no
+     maps link, on both seeded trips; a trip already stored is brought forward, and no path can write
+     the older shape back. The fixtures here carry SENTINELS, never a real value: marker strings in the
+     three fields and coordinates no real place has. After every path, nothing that was planted may be
+     left in storage. */
+  console.log("\n(ac) the SF seed follows the Carmel rule");
+  errors.length = 0;
+  const MARKS = ["SENTINEL", "12.34567", "98.76543", "123456789012"];
+  /* the rule itself, on the two seeds or on every trip in storage */
+  const carmelRule = which => page.evaluate(which => {
+    const dp = v => { const s = String(v), i = s.indexOf("."); return i < 0 ? 0 : s.length - i - 1; };
+    const check = (label, t) => {
+      const bad = []; let stops = 0;
+      (t.stops || []).forEach(s => {
+        stops++;
+        if (!s.hotel) {
+          ["detail", "mapsUrl", "note"].forEach(f => { if (s[f] !== undefined) bad.push(label + " " + s.id + " carries " + f); });
+          ["lat", "lng"].forEach(f => { if (typeof s[f] === "number" && dp(s[f]) > 2) bad.push(label + " " + s.id + " " + f + " has " + dp(s[f]) + " decimals"); });
+        }
+        if (s.note !== undefined && /\d{9,}/.test(String(s.note))) bad.push(label + " " + s.id + " note has a long digit run");
+      });
+      [["charge", t.charges], ["expense", t.expenses], ["spend row", t.spend && t.spend.entries]].forEach(([k, list]) => (list || []).forEach(r => {
+        if (r && r.note !== undefined && /\d{9,}/.test(String(r.note))) bad.push(label + " " + k + " " + r.id + " note has a long digit run");
+      }));
+      return { stops, bad };
+    };
+    const stored = which === "stored" ? JSON.parse(localStorage.getItem("mileMarker_v1") || "{}").trips || {} : null;
+    const src = stored ? Object.keys(stored).map(id => ["stored " + id, stored[id]]) : [["IMPORT_SF", IMPORT_SF()], ["IMPORT_CARMEL", IMPORT_CARMEL()]];
+    const res = src.map(([l, t]) => check(l, t));
+    return { trips: src.length, stops: res.reduce((a, r) => a + r.stops, 0), bad: res.flatMap(r => r.bad) };
+  }, which);
+  const marksLeft = () => page.evaluate(marks => { const raw = localStorage.getItem("mileMarker_v1") || ""; return marks.filter(x => raw.indexOf(x) >= 0); }, MARKS);
+  const cleanAfter = async label => {
+    const left = await marksLeft(), r = await carmelRule("stored");
+    eq(`${label}: nothing that was planted is left in storage`, left.join(","), "");
+    ok(`${label}: every stored stop with no hotel is city-level with no detail, note or maps link`, r.stops > 0 && r.bad.length === 0, r.stops ? r.bad.join(" | ") : "no stored stop was examined");
+  };
+  /* a trip in the shape a phone held before v22: the older revision, the three fields and fine coordinates on
+     every stop with no hotel, and one stop a later seed dropped. Built in the page from the seed itself. */
+  const plantedState = () => page.evaluate(() => {
+    const t = JSON.parse(JSON.stringify(IMPORT_SF()));
+    const plant = (s, tag) => { s.detail = "SENTINEL-DETAIL " + tag; s.mapsUrl = "https://maps.apple.com/?q=SENTINEL-MAPS-" + tag; s.note = "SENTINEL-NOTE 123456789012"; s.lat = 12.34567; s.lng = -98.76543; };
+    t.seedRev = "sf-move v118 a0489f4";
+    t.stops.filter(s => !s.hotel).forEach(s => plant(s, s.id));
+    const old = { id: "zz-old", name: "Old Town", short: "Old", mi: 10, miSrc: "manual" }; plant(old, "old"); t.stops.push(old);
+    t.log.arrived["zz-old"] = true; t.log.arrivedAt["zz-old"] = "2026-09-08T16:30";
+    return { planted: t.stops.filter(s => /SENTINEL/.test(String(s.detail))).map(s => s.id).join(","),
+      state: { settings: JSON.parse(JSON.stringify(state.settings)), templates: { base: [], byType: {} }, trips: { "sf-2026": t },
+        meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true, carmelHomeLegV1: true } } };
+  });
+  /* (1) the seeds themselves */
+  await bootWith(null, null);
+  const seedRule = await carmelRule("seeds");
+  ok("both seeds were examined", seedRule.trips === 2 && seedRule.stops > 0, JSON.stringify([seedRule.trips, seedRule.stops]));
+  eq("seed rule: no stop without a hotel carries a detail, a note or a maps link, none is finer than 2 decimals, and no note has a long digit run", seedRule.bad.join(" | "), "");
+  await cleanAfter("fresh install");
+  /* the cards: a stop with no maps link draws no maps button; the hotel cards keep theirs */
+  await page.evaluate(() => openTrip("sf-2026"));
+  await page.waitForTimeout(200);
+  const mapBtns = await page.evaluate(() => RT.stops.map(s => {
+    const c = document.querySelector('#page-trip .tripstop[data-stop="' + s.id + '"]');
+    return { id: s.id, hotel: !!s.hotel, links: c ? [...c.querySelectorAll("a.btn")].map(a => a.textContent.trim()).filter(x => /Apple Maps$/.test(x)) : ["(no card)"] };
+  }));
+  ok("the SF trip has cards with and without a hotel to compare", mapBtns.some(b => b.hotel) && mapBtns.some(b => !b.hotel), JSON.stringify(mapBtns));
+  ok("a card whose stop has no hotel draws no Apple Maps button", mapBtns.filter(b => !b.hotel).every(b => b.links.length === 0), JSON.stringify(mapBtns.filter(b => !b.hotel)));
+  ok("every hotel card still draws its Hotel button", mapBtns.filter(b => b.hotel).every(b => b.links.join() === "Hotel in Apple Maps"), JSON.stringify(mapBtns.filter(b => b.hotel)));
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    for (const [id, tag] of [["moms", "moms-card"], ["sf", "sf-card"]]) {
+      await page.evaluate(id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]').scrollIntoView({ block: "center" }), id);
+      await page.waitForTimeout(300);
+      await shot(page, `w${w}-17-${tag}.png`);
+    }
+    await page.evaluate(() => { document.getElementById("scroll").scrollTop = 0; });
+    await page.waitForTimeout(400);
+    await shot(page, `w${w}-17-sf-map.png`);
+    await noTilde(`${w} sf-2026 after the seed revision`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* (2) boot: a stored trip in the older shape is brought forward on one load, and a second load changes no byte */
+  let planted = await plantedState();
+  eq("the planted trip carries the markers on every stop with no hotel, and on one stop the seed has dropped", planted.planted, "start,moms,sf,zz-old");
+  ok("…and all four kinds of marker are in it", MARKS.every(x => JSON.stringify(planted.state).indexOf(x) >= 0));
+  await bootWith(planted.state, "sf-2026");
+  await page.waitForTimeout(250);
+  await cleanAfter("boot with a trip stored before v22");
+  const broughtForward = await page.evaluate(() => { const t = JSON.parse(localStorage.getItem("mileMarker_v1")).trips["sf-2026"], o = t.stops.find(s => s.id === "zz-old") || {};
+    return { rev: t.seedRev === IMPORT_SF.rev, old: [o.retired, o.name, o.lat, o.lng, t.log.arrived["zz-old"], t.log.arrivedAt["zz-old"]].join(" "), stops: JSON.stringify(t.stops.filter(s => !s.retired)) === JSON.stringify(IMPORT_SF().stops) }; });
+  ok("…its revision is the seed's, and its live stops are the seed's stops", broughtForward.rev && broughtForward.stops, JSON.stringify([broughtForward.rev, broughtForward.stops]));
+  eq("…the dropped stop is retired and keeps its id, name and stamps, with coarse coordinates", broughtForward.old, "true Old Town 12.3 -98.8 true 2026-09-08T16:30");
+  const afterOne = await page.evaluate(() => localStorage.getItem("mileMarker_v1"));
+  await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active"); await page.waitForTimeout(250);
+  ok("a second load changes no byte of the stored state", afterOne.length > 2 && (await page.evaluate(() => localStorage.getItem("mileMarker_v1"))) === afterOne);
+  /* (3) a Mile Marker export made before v22, pasted through Import: replaced, reloaded, brought forward */
+  await bootWith(null, null);
+  planted = await plantedState();
+  dialogs.length = 0; dialogAction = "accept";
+  await page.evaluate(txt => { document.getElementById("dataPaste").value = txt; document.getElementById("dataImport").click(); }, JSON.stringify(planted.state));
+  await page.waitForTimeout(400);
+  await page.waitForSelector("#page-trip.active, #page-trips.active"); await page.waitForTimeout(250);
+  dialogAction = "dismiss";
+  ok("the older export was taken in (the app asked before replacing)", /Replace everything/.test(dialogs[0] || "") && await page.evaluate(() => (state.trips["sf-2026"].stops || []).some(s => s.id === "zz-old")), dialogs.join(" | "));
+  await cleanAfter("an older Mile Marker export pasted through Import");
+  /* (4) a sync merge. A stop is one leaf, so a merge either keeps the local stop or takes the remote one whole. */
+  const mergeCase = mode => page.evaluate(mode => {
+    const rs = JSON.parse(JSON.stringify(state)), t = rs.trips["sf-2026"], ids = [];
+    const plant = (s, tag) => { s.detail = "SENTINEL-DETAIL " + tag; s.mapsUrl = "https://maps.apple.com/?q=SENTINEL-MAPS-" + tag; s.note = "SENTINEL-NOTE 123456789012"; s.lat = 12.34567; s.lng = -98.76543; };
+    t.seedRev = "sf-move v118 a0489f4";
+    t.stops.filter(s => !s.hotel).forEach(s => { plant(s, s.id); ids.push(s.id); });
+    if (mode === "higher") { const old = { id: "zz-old", name: "Old Town", short: "Old", mi: 10, miSrc: "manual" }; plant(old, "old"); t.stops.push(old); ids.push("zz-old"); }
+    rs.meta = { touched: {} };
+    const paths = ids.map(id => "trips.sf-2026.stops." + id);
+    if (mode === "equal") paths.forEach(p => { state.meta.touched[p] = 5; rs.meta.touched[p] = 5; });
+    if (mode === "higher") paths.forEach(p => { rs.meta.touched[p] = (state.meta.touched[p] || 0) + 1000; });
+    const n = mergeRemote(rs); persistQuiet();
+    const again = mergeRemote(JSON.parse(JSON.stringify(rs))); persistQuiet();
+    return { planted: ids.join(","), n, again, memory: JSON.stringify(state.trips).indexOf("SENTINEL") >= 0 };
+  }, mode);
+  for (const [mode, label] of [["none", "a sync merge with no stamps on either side"], ["equal", "a sync merge with equal stamps"]]) {
+    await bootWith(null, null);
+    const m = await mergeCase(mode);
+    eq(`${label}: the remote carried the markers on every stop with no hotel, and none was taken`, m.planted + " / " + m.n + " " + m.memory, "start,moms,sf / 0 false");
+    await cleanAfter(label);
+  }
+  await bootWith(null, null);
+  const mHigh = await mergeCase("higher");
+  ok("a sync merge where the remote stops are newer: the merge took them", mHigh.planted === "start,moms,sf,zz-old" && mHigh.n > 0, JSON.stringify(mHigh));
+  ok("…and the seed's stops were put straight back, in memory too", mHigh.memory === false);
+  await cleanAfter("a sync merge where the remote stops are newer");
+  eq("…a second pull of the same remote changes nothing", mHigh.again, 0);
+  eq("…and the stop the seed has dropped arrives retired, with coarse coordinates", await page.evaluate(() => { const o = state.trips["sf-2026"].stops.find(s => s.id === "zz-old") || {}; return [o.retired, o.name, o.lat, o.lng].join(" "); }), "true Old Town 12.3 -98.8");
+  /* (5) an sf-move export pasted through Import writes stamps, pack and spend rows, never a stop field */
+  await bootWith(null, null);
+  const stopsBefore = await page.evaluate(() => JSON.stringify(state.trips["sf-2026"].stops));
+  await page.evaluate(txt => { document.getElementById("dataPaste").value = txt; document.getElementById("dataImport").click(); }, sfExport);
+  await page.waitForTimeout(400);
+  ok("an sf-move export pasted through Import: it was taken in, and no stop field changed", /sf-move|Imported|stamps|rows/i.test(await page.evaluate(() => document.getElementById("dataStatus").textContent)) && stopsBefore.length > 2 && (await page.evaluate(() => JSON.stringify(state.trips["sf-2026"].stops))) === stopsBefore, await page.evaluate(() => document.getElementById("dataStatus").textContent));
+  await cleanAfter("an sf-move export pasted through Import");
+  /* (6) Restore the SF trip: rebuilt from the seed */
+  await bootWith({ settings: (await plantedState()).state.settings, templates: { base: [], byType: {} }, trips: {},
+    meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true, carmelHomeLegV1: true } }, null);
+  const restored = await page.evaluate(() => { const row = document.getElementById("restoreRow"); if (!row || row.hidden) return "no restore link"; document.getElementById("restoreSF").click();
+    const t = state.trips["sf-2026"]; return t ? String(t.seedRev === IMPORT_SF.rev) : "no trip"; });
+  eq("Restore rebuilds the SF trip on the seed's revision", restored, "true");
+  await cleanAfter("Restore the SF trip");
+  ok("no console errors on the seed rule", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -2360,14 +2513,14 @@ const run = async () => {
   Object.entries(JSON.parse(sfCap)).forEach(([w, o]) => Object.entries(o).forEach(([k, v]) => { sfParts[w + "." + k] = sha256(String(v)).slice(0, 12); }));
   const sfDiff = Object.keys(SF_PIN_PARTS).filter(k => SF_PIN_PARTS[k] !== sfParts[k]);
   const v7Diff = Object.keys(SF_V7_PARTS).filter(k => SF_V7_PARTS[k] !== sfParts[k]);
-  eq("sf-2026: the stored trip JSON and the rendered Stats and Spend text are still v7's, byte for byte", v7Diff.join(", "), "");
+  eq("sf-2026: the active trip and the rendered Stats and Spend text are still v7's, byte for byte", v7Diff.join(", "), "");
   ok("sf-2026: stored trip JSON and rendered Trip, Stats and Spend at 390 and 1194 equal the pinned capture",
     sha256(sfCap) === SF_PIN, "changed: " + (sfDiff.join(", ") || "none of the parts — the capture shape itself"));
 
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v21 · build 2026-12-11");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v22 · build 2026-12-11");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
