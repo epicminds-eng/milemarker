@@ -82,7 +82,7 @@ const buildTwoShapedState = () => ({
         { id: "strobert", name: "Springfield, MO", short: "Springfield", lat: 37.2, lng: -93.3, mi: 505, miSrc: "manual", overnight: true, nights: 1 },
         { id: "amarillo", name: "Amarillo, TX", short: "Amarillo", lat: 35.222, lng: -101.8313, mi: 545, miSrc: "manual", overnight: true, nights: 1, hotel: "Hotel TBD" },
         { id: "abq", name: "Albuquerque, NM", short: "Albuquerque", lat: 35.1, lng: -106.6, mi: 289, miSrc: "manual", overnight: true, nights: 1 },
-        { id: "moms", name: "Sun Lakes, AZ", short: "Mom's", lat: 33.2, lng: -111.9, mi: 465, miSrc: "manual", overnight: true, nights: 1, home: true },
+        { id: "moms", name: "Sun Lakes, AZ", short: "Sun Lakes", lat: 33.2, lng: -111.9, mi: 465, miSrc: "manual", overnight: true, nights: 1, home: true },
         { id: "la", name: "Los Angeles, CA", short: "LA", lat: 34.1, lng: -118.4, mi: 380, miSrc: "manual", overnight: true, nights: 1, home: true },
         { id: "sf", name: "San Francisco, CA", short: "SF", lat: 37.8, lng: -122.4, mi: 385, miSrc: "manual", home: true }
       ],
@@ -97,7 +97,7 @@ const buildTwoShapedState = () => ({
         { id: "chg-006", name: "Joplin, MO", addr: "Joplin", lat: 37.0392, lng: -94.5487, date: "2026-09-07", time: "09:35", kwh: 36.29, rate: 0.37, cost: 13.42, min: 23 },
         { id: "chg-007", name: "Tulsa, OK", addr: "Tulsa", lat: 36.1006, lng: -95.885, date: "2026-09-07", time: "11:46", kwh: 48.25, rate: 0.4, cost: 19.3, min: 33 },
         { id: "chg-local", name: "Logged on the phone", addr: "Somewhere", lat: 36.0, lng: -96.0, date: "2026-09-07", time: "12:30", kwh: 10, rate: 0.4, cost: 4, min: 8 },
-        { id: "chg-oasis", planned: true, name: "Tesla Oasis – Lost Hills, CA", addr: "22422 Highway 46, Lost Hills, CA 93249", lat: 35.6175, lng: -119.6945, leg: "Mom's → Coalinga" }
+        { id: "chg-oasis", planned: true, name: "Tesla Oasis – Lost Hills, CA", addr: "22422 Highway 46, Lost Hills, CA 93249", lat: 35.6175, lng: -119.6945, leg: "Sun Lakes → Coalinga" }
       ],
       expenses: [{ id: "exp-001", cat: "groceries", amount: 10.65, note: "County Market · Springfield IL", date: "2026-09-06", time: "11:48" }],
       spend: {
@@ -155,12 +155,15 @@ const REST = {
    a "Leave <stop>" button one card down. The diff before the re-pin listed w390.trip and w1194.trip only.
    v22 re-pinned the stored JSON for the first time, with the two Trip parts, by board ruling (Dec 11 2026: the
    SF seed follows the Carmel rule). Before the re-pin the stored JSON matched the v21 capture once the fields the
-   ruling names were masked, and the Trip text differed by two button lines and nothing else. Stats and Spend are
-   still v7's, and the suite says so separately. */
+   ruling names were masked, and the Trip text differed by two button lines and nothing else.
+   v24 re-pinned Trip, Stats, Spend and the stored JSON, by board ruling (Dec 11 2026: one stop's short label is its
+   town). It was the first time Stats and Spend moved since v7, so the separate "still v7's" check and its
+   SF_V7_PARTS list were retired with that ruling: nothing was left for them to guard. Before the re-pin every
+   changed line of Trip, Stats and Spend differed by that label alone, every number in them was identical, and the
+   stored JSON matched once the revision and that stop's short were masked. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "ff354e1f2f894a38dcf32900b00cec2880ea92697b9bf1905617681e55230995";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "aafb9217108e", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w390.json": "73716e39face", "w1194.active": "7219c6240efb", "w1194.trip": "f7e2fc8149e7", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0", "w1194.json": "73716e39face"};
-const SF_V7_PARTS = {"w390.active": "7219c6240efb", "w390.stats": "b489f30f523b", "w390.spend": "afa7f4bfced0", "w1194.active": "7219c6240efb", "w1194.stats": "b489f30f523b", "w1194.spend": "afa7f4bfced0"};   /* active, Stats and Spend: untouched since the v7 capture */
+const SF_PIN = "48f362c4e5d074144696dc581ba3ca3bfe2d18e5fc3e4e2cf63ab4aa0af7ea61";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "ea3e592bdb97", "w390.stats": "c671ee848406", "w390.spend": "6893244d4c1a", "w390.json": "1fa571ddbc43", "w1194.active": "7219c6240efb", "w1194.trip": "19321358c6f3", "w1194.stats": "c671ee848406", "w1194.spend": "6893244d4c1a", "w1194.json": "1fa571ddbc43"};
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
   const out = {};
@@ -471,7 +474,7 @@ const run = async () => {
   const sfExport = readFileSync(SF_EXPORT, "utf8");
   const fixture = JSON.parse(sfExport);
   const INJ_SWEPT = ["inj-h3", "inj-p3"];            /* planned, on a day with an actual of the same kind */
-  /* actuals the sweep never touches, plus a planned pet fee on Day 4 — Mom's, where no pet fee was ever
+  /* actuals the sweep never touches, plus a planned pet fee on Day 4 — the Sun Lakes stop, where no pet fee was ever
      paid — which must survive because nothing real stands beside it. Since v118 closed the trip out the
      fixture itself has no planned rows left, so this planted one is what keeps the leave-alone branch tested. */
   const INJ_SURVIVORS = ["inj-keep", "inj-p3-paid", "inj-p4"];
@@ -493,7 +496,7 @@ const run = async () => {
       /* Day 3 has a real hotel (exp-007) but no real pet fee, so plant one — otherwise the pet-fee
          branch of the sweep has nothing to sweep against and would never be exercised */
       { id: "inj-p3-paid", amount: 50, cat: "kane", note: "Pet fee · Holbrook, paid", day: 3, stopId: "holbrook", ts: 1, planned: false, auto: false, billsLater: false },
-      { id: "inj-p4", amount: 20, cat: "kane", note: "Pet fee · Mom's (planned)", day: 4, stopId: "moms", ts: 1, planned: true, billsLater: false });
+      { id: "inj-p4", amount: 20, cat: "kane", note: "Pet fee · Sun Lakes (planned)", day: 4, stopId: "moms", ts: 1, planned: true, billsLater: false });
     save(state);
   });
   await page.locator("#dataPaste").fill(sfExport);
@@ -548,7 +551,7 @@ const run = async () => {
   ok("every Day 5 charge sits on the stop that closes Day 5",
     day5.rows.length > 0 && day5.rows.every(r => r.stopId === day5.closesDay5),
     JSON.stringify(day5.rows));
-  ok("no Day 5 charge is filed under Mom's", day5.rows.every(r => r.stopId !== "moms"), JSON.stringify(day5.rows));
+  ok("no Day 5 charge is filed under the Sun Lakes stop", day5.rows.every(r => r.stopId !== "moms"), JSON.stringify(day5.rows));
   const moved = day5.rows.filter(r => r.src === "moms");
   ok("the ones sf-move mis-stamped keep srcStopId moms", moved.length >= 3,
     `${moved.length} rows carry srcStopId "moms": ${JSON.stringify(day5.rows)}`);
@@ -1062,7 +1065,7 @@ const run = async () => {
     eq("Day 3 door to door reads 10h 30m", hmS(r.d2d), "10h 30m");
     eq("Day 3 still SHOWS the stamps as written", r.shown, "8:00 AM → 4:30 PM");
   }
-  {   /* Day 5: Mom's (MST) → Coalinga (PDT) — same offset in September, so no shift */
+  {   /* Day 5: Sun Lakes (MST) → Coalinga (PDT) — same offset in September, so no shift */
     const R = "2026-09-10T07:15", A = "2026-09-10T14:45", r = await tzDay("coalinga", 5, R, A);
     ok(`Day 5 crosses Phoenix → Los Angeles (${r.rolledTz} → ${r.tz})`, r.rolledTz === "America/Phoenix" && r.tz === "America/Los_Angeles");
     eq("Day 5 door to door is unshifted — Arizona keeps no DST", r.d2d, naive(R, A));
@@ -2400,7 +2403,7 @@ const run = async () => {
      every stop with no hotel, and one stop a later seed dropped. Built in the page from the seed itself. */
   const plantedState = () => page.evaluate(() => {
     const t = JSON.parse(JSON.stringify(IMPORT_SF()));
-    const plant = (s, tag) => { s.detail = "SENTINEL-DETAIL " + tag; s.mapsUrl = "https://maps.apple.com/?q=SENTINEL-MAPS-" + tag; s.note = "SENTINEL-NOTE 123456789012"; s.lat = 12.34567; s.lng = -98.76543; };
+    const plant = (s, tag) => { s.detail = "SENTINEL-DETAIL " + tag; s.mapsUrl = "https://maps.apple.com/?q=SENTINEL-MAPS-" + tag; s.note = "SENTINEL-NOTE 123456789012"; s.lat = 12.34567; s.lng = -98.76543; if (tag !== "old") s.short = "SENTINEL-SHORT " + tag; };
     t.seedRev = "sf-move v118 a0489f4";
     t.stops.filter(s => !s.hotel).forEach(s => plant(s, s.id));
     const old = { id: "zz-old", name: "Old Town", short: "Old", mi: 10, miSrc: "manual" }; plant(old, "old"); t.stops.push(old);
@@ -2449,9 +2452,18 @@ const run = async () => {
     return { rev: t.seedRev === IMPORT_SF.rev, old: [o.retired, o.name, o.lat, o.lng, t.log.arrived["zz-old"], t.log.arrivedAt["zz-old"]].join(" "), stops: JSON.stringify(t.stops.filter(s => !s.retired)) === JSON.stringify(IMPORT_SF().stops) }; });
   ok("…its revision is the seed's, and its live stops are the seed's stops", broughtForward.rev && broughtForward.stops, JSON.stringify([broughtForward.rev, broughtForward.stops]));
   eq("…the dropped stop is retired and keeps its id, name and stamps, with coarse coordinates", broughtForward.old, "true Old Town 12.3 -98.8 true 2026-09-08T16:30");
+  const shortsNow = await page.evaluate(() => ({ stored: JSON.parse(localStorage.getItem("mileMarker_v1")).trips["sf-2026"].stops.filter(s => !s.retired).map(s => s.short).join("|"), seed: IMPORT_SF().stops.map(s => s.short).join("|") }));
+  ok("…and every live stop's short label is the seed's own, none of them a marker (v24)", shortsNow.stored.length > 0 && shortsNow.stored === shortsNow.seed && shortsNow.stored.indexOf("SENTINEL") < 0, shortsNow.stored);
   const afterOne = await page.evaluate(() => localStorage.getItem("mileMarker_v1"));
   await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active"); await page.waitForTimeout(250);
   ok("a second load changes no byte of the stored state", afterOne.length > 2 && (await page.evaluate(() => localStorage.getItem("mileMarker_v1"))) === afterOne);
+  /* a trip stored at the revision the previous build shipped, carrying the same markers: it is brought forward too.
+     Without this a build that changes the seed and forgets the revision would leave such a trip as it was (v24). */
+  planted = await plantedState();
+  planted.state.trips["sf-2026"].seedRev = "sf-move v118 a0489f4 r2";
+  await bootWith(planted.state, "sf-2026");
+  await page.waitForTimeout(250);
+  await cleanAfter("boot with a trip stored at the previous revision");
   /* (3) a Mile Marker export made before v22, pasted through Import: replaced, reloaded, brought forward */
   await bootWith(null, null);
   planted = await plantedState();
@@ -2465,7 +2477,7 @@ const run = async () => {
   /* (4) a sync merge. A stop is one leaf, so a merge either keeps the local stop or takes the remote one whole. */
   const mergeCase = mode => page.evaluate(mode => {
     const rs = JSON.parse(JSON.stringify(state)), t = rs.trips["sf-2026"], ids = [];
-    const plant = (s, tag) => { s.detail = "SENTINEL-DETAIL " + tag; s.mapsUrl = "https://maps.apple.com/?q=SENTINEL-MAPS-" + tag; s.note = "SENTINEL-NOTE 123456789012"; s.lat = 12.34567; s.lng = -98.76543; };
+    const plant = (s, tag) => { s.detail = "SENTINEL-DETAIL " + tag; s.mapsUrl = "https://maps.apple.com/?q=SENTINEL-MAPS-" + tag; s.note = "SENTINEL-NOTE 123456789012"; s.lat = 12.34567; s.lng = -98.76543; if (tag !== "old") s.short = "SENTINEL-SHORT " + tag; };
     t.seedRev = "sf-move v118 a0489f4";
     t.stops.filter(s => !s.hotel).forEach(s => { plant(s, s.id); ids.push(s.id); });
     if (mode === "higher") { const old = { id: "zz-old", name: "Old Town", short: "Old", mi: 10, miSrc: "manual" }; plant(old, "old"); t.stops.push(old); ids.push("zz-old"); }
@@ -2580,15 +2592,13 @@ const run = async () => {
   const sfParts = {};
   Object.entries(JSON.parse(sfCap)).forEach(([w, o]) => Object.entries(o).forEach(([k, v]) => { sfParts[w + "." + k] = sha256(String(v)).slice(0, 12); }));
   const sfDiff = Object.keys(SF_PIN_PARTS).filter(k => SF_PIN_PARTS[k] !== sfParts[k]);
-  const v7Diff = Object.keys(SF_V7_PARTS).filter(k => SF_V7_PARTS[k] !== sfParts[k]);
-  eq("sf-2026: the active trip and the rendered Stats and Spend text are still v7's, byte for byte", v7Diff.join(", "), "");
   ok("sf-2026: stored trip JSON and rendered Trip, Stats and Spend at 390 and 1194 equal the pinned capture",
     sha256(sfCap) === SF_PIN, "changed: " + (sfDiff.join(", ") || "none of the parts — the capture shape itself"));
 
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v23 · build 2026-12-11");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v24 · build 2026-12-11");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

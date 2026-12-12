@@ -1,29 +1,30 @@
 # Mile Marker — handoff
 
 ## Status
-v23 · Dec 11 · one commit on ae959ff (hash: `git log -1`), local Mac session, run from a BOARD-REVIEWED prompt (board of Dec 11). The pack catalogue reads kinds of things and stored pack labels are brought forward. No engine, Trip, Stats, Spend or CSS change; the SF pin is untouched. Earlier: v8 `a3bb833` … v21 `3109e71`, v22 `ae959ff` (`git log`). index.html 3,197 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`).
+v24 · Dec 11 · one commit on fac7639 (hash: `git log -1`), local Mac session, run from a BOARD-REVIEWED prompt (board of Dec 11). One stop's short label is its town, and Trip, Stats, Spend and the stored JSON were re-pinned by that ruling. No engine, layout or CSS change. Earlier: v8 `a3bb833` … v22 `ae959ff`, v23 `fac7639` (`git log`). index.html 3,198 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`).
 
 ## Built (this session)
-- `SF_PACK_CATALOGUE` (:2355): eighteen rows read as kinds of things (a laptop, a headset, camera bodies, two suitcases, two backup sets and so on), with no maker or model, no place and no person. The catalogue no longer carries a documents group. No id was renamed; every row left in the catalogue keeps the id it had.
-- Rows already on a device stay as they are: a stored row whose id the catalogue does not carry keeps its text, its group and its tick, on every path. Such rows no longer arrive by themselves on a new device or from a paste.
-- `retitlePack(t)` (:2976): on the SF trip, a stored row whose id is in the catalogue takes the catalogue's label. It writes the label and nothing else. It runs at boot (:3176, saving only when a label changed) and after a sync merge that changed something (:2237, beside seedStops). An sf-move paste already builds its rows from the catalogue.
-- Tests, section (ad) (smoke.mjs :2513): a catalogue rule (unique ids, non-empty labels, no documents group); a fresh install's stored SF trip is byte-identical after a reload; a planted store with a catalogue row, a typed row and an uncatalogued row, each with marker text and a tick, checked after boot (and a second load), after a sync merge with a newer remote row, and after an sf-move paste. Fixtures carry markers only.
-- Verified: `npm test` and `TZ=Pacific/Auckland npm test` (last lines in the session report); `SHOTS=1 npm test`; shots/w390- and w1194-18-pack-after-paste looked at: the reworded row reads as a kind, the kept rows hold their text and ticks, group heads unchanged. The id list matched the one captured before the edit apart from the removed group, same order. Three mutations on scratch copies, each red by name with no crash: no boot call; no call after a merge; the pass re-titling every row.
+- The SF trip's Sun Lakes stop (:2421) has the short label "Sun Lakes". Its id is unchanged. The label is drawn on the next card's miles line and Leave button, on the map, on the progress strip, in Stats day rows and in Spend day heads.
+- The seed revision is "sf-move v118 a0489f4 r3" (:2354), so a stored trip is rewritten from the seed on its next load, as on every revision; a sync merge re-applies the seed's stops (v22).
+- Also edited: two code comments, six lines of tests/smoke.mjs (fixtures, comments, one test name), one mockup row, one doc cell.
+- Tests: section (ac) plants a marker short on its seed stops and asserts every live stop's short is the seed's own after boot; a second planted trip, stored at the previous revision, must be brought forward too.
+- SF pin, re-pinned by ruling (smoke.mjs :165): SF_PIN and the Trip, Stats, Spend and json parts at both widths. Before the re-pin every changed line of Trip, Stats and Spend differed by that label alone, every number in them was identical, and the stored JSON matched once the revision and that stop's short were masked. It was the first time Stats and Spend moved since v7, so the separate "still v7's" check and its list were retired with the ruling.
+- Verified: `npm test` and `TZ=Pacific/Auckland npm test` (last lines in the session report). Shots at 390 and 1194 looked at: the card after that stop, the map, the progress strip, Stats day rows, a Spend day head; no horizontal scroll at 390. One mutation on a scratch copy, red by name: the revision left unchanged.
 
 ## Rough
-- The sync copy keeps older label text until the next ordinary save: the boot pass saves locally and queues no push.
-- The catalogue is the SF move's inventory. Nothing but an sf-move paste reads it, and `templates.base` is still empty; the base list for future trips is the pack-templates build.
-- tests/make-sf-move-fixture.mjs was left alone: its strings select rows in sf-move's own screens.
-- Carried: chg-022 sits on the leg into the Sun Lakes stop because of where the pin sits, not by a rule that places a charge by its day; the Left row's air is an inline style (:1368); a finished trip still offers "Leave …" for a leg with no stamp; the chip's aria-label says "tap to edit"; a sync merge re-applies the seed's stops locally but queues no push; no trip can be deleted in the app.
-- Unverified on device: stored pack labels brought forward on the phone's first load of v23; the stored SF trip brought forward by v22; the Leave button and the Left chip's editor; the usual iPhone items (mail, double-tap, zoom, install, share). Headless Chromium only.
+- **On the map the "Sun Lakes" label overlaps the "AZ" state label at both widths** (the stop label stays readable; the state label is partly covered). Accepted by Chad for v24. The fix is its own small build, placed with the map work: stop labels also avoid state labels, using the placement pass the map already has (`placeLabels` :945).
+- The sync copy keeps older label text until the next ordinary save; a sync merge re-applies the seed locally but queues no push.
+- The catalogue is the SF move's inventory; `templates.base` is still empty and the base list for future trips is the pack-templates build.
+- Carried: chg-022 sits on the leg into the Sun Lakes stop because of where the pin sits, not by a rule that places a charge by its day; the Left row's air is an inline style (:1368); a finished trip still offers "Leave …" for a leg with no stamp; the chip's aria-label says "tap to edit"; no trip can be deleted in the app.
+- Unverified on device: the stored trip brought forward on the phone's first load of v24; the map label on a real screen; the Leave button and the Left chip's editor; the usual iPhone items (mail, double-tap, zoom, install, share). Headless Chromium only.
 
 ## Where things live
-- Catalogue :2355, retitlePack :2976, packFromDisp :2984, Pack tab :1735–:1875; seed revision :2353, seedStops :2549, mergeRemote :2218; footer :616.
-- Tests: `npm test`, `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. (ac) smoke.mjs :2367, (ad) :2513. Cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`.
+- Seed revision :2354, IMPORT_SF stops :2416–:2440, seedStops :2550, mergeRemote :2218, map label placement :936–:966; catalogue :2356, retitlePack :2977; footer :616.
+- Tests: `npm test`, `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. SF pin smoke.mjs :148–:166, (ac) :2370, (ad) :2525. Cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`.
 
 ## Next (Chad's order, Dec 11)
-- v24: one stop's short label becomes its town (board-reviewed prompt exists; Chad starts it).
-- Then, one build each: a finished trip draws no row for a leg with no stamp · test runner (a throw fails its own section; list the names shared across sections first) · "All trips" card · version constant + header stamp · lifetime. After that the trip side of sf-move piece by piece: strip, progress card, Up next, five-segment control, rail, Settings row, then the map work. No Move or Sort. One version number per commit.
+- One build each: a finished trip draws no row for a leg with no stamp · test runner (a throw fails its own section; list the names shared across sections first) · "All trips" card · version constant + header stamp · lifetime.
+- Then the trip side of sf-move piece by piece: strip, progress card, Up next, five-segment control, rail, Settings row, then the map work, which carries the label rule above. No Move or Sort. One version number per commit.
 - All trips card: counts the SF move; row is miles · days · sessions · charging $, with kWh and total spend on a line under.
 - Header stamp: the Trip page's sub line; the SF pin must ignore it.
 - Lifetime: the frozen 262 rows with the end date on the label; sites are counted as pins. The automatic feed never writes into the public page; later sessions arrive through private sync. Feed source not decided.

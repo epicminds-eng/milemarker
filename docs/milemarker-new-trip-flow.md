@@ -40,7 +40,7 @@ Tapping a row or **+ Add stop** opens the **Stop sheet**:
 | Hotel | text | name · address; **Paste Apple Maps link** button fills name/address/`mapsUrl` from a maps.apple.com URL |
 | Hotel link | url | booking/confirmation link (Orbitz, email) — opens externally |
 | Pet fee | money | shown only when trip type includes Kane; seeds a planned Spend row |
-| Home stop | toggle | Mom's / Seychelle's style: no hotel rows, auto-arrive radius ~5 mi |
+| Home stop | toggle | Sun Lakes style (a house, not a hotel): no hotel rows, auto-arrive radius ~5 mi |
 | Backup stop | lookup | optional alternate town; chip + hollow node; Promote swaps it in |
 | Charger search | auto | `chargerQuery` = "Tesla Supercharger <town> <state>" generated, editable |
 

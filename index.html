@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v23 · build 2026-12-11</div>
+  <div class="appver" id="appVer">Mile Marker v24 · build 2026-12-11</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -878,7 +878,7 @@
      belongs to the leg that day drives, when that leg passes about as close to the charger as the
      nearest point does AND the two answers lie further apart along the route than their distances
      from the charger could explain — which only happens where the route doubles back on itself. Next
-     to a shared stop on a one-way trip (Chandler by Mom's on the SF route) the two answers are a few
+     to a shared stop on a one-way trip (Chandler by Sun Lakes on the SF route) the two answers are a few
      miles apart and both a few miles off the road: that is not a doubled road, and nothing moves. */
   var CHG_LEG_SLACK=5;   /* miles */
   function chargeLoc(c){
@@ -938,7 +938,7 @@
      each stop tries its alternating side first, then the other side, then a nudge left or right;
      the first placement that clears every label already down wins, and if none does the label keeps
      its preferred spot (the LOD pass still measures it). Stops close together on the canvas —
-     Holbrook and Mom's on the SF route — are exactly the case this exists for. */
+     Holbrook and Sun Lakes on the SF route — are exactly the case this exists for. */
   function boxOf(p,o,len){return tbox(p.x+o[0],p.y+o[1],o[2],NL_FS,len||6);}
   function hits(a,b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.y+b.h&&b.y<a.y+a.h;}
   function onCanvas(b){return b.x>=2&&b.x+b.w<=VB.w-2&&b.y>=0&&b.y+b.h<=VB.h;}
@@ -2347,10 +2347,11 @@
      Pack items are NOT seeded here: sf-move's Pack tab is the Sort catalogue filtered by per-device `disp`,
      so the catalogue below is code and the grouping arrives with an sf-move paste (mergeSfMove).
      Since v22 the seed follows the Carmel rule: a stop with no hotel is city-level, with no detail line,
-     no note and no maps link. The "r2" on the revision is that Mile Marker-side change; the sf-move
+     no note and no maps link. The "r2" and later marks on the revision are Mile Marker-side changes (r3, v24: a stop's short label is its
+     town); the sf-move
      revision it was lifted from is the same. */
   var SF_TRIP_ID="sf-2026";
-  var SF_SEED_REV="sf-move v118 a0489f4 r2";
+  var SF_SEED_REV="sf-move v118 a0489f4 r3";
   /* the Sort catalogue, ids verbatim — mergeSfMove pairs these with the pasted `disp` to build pack.items */
   var SF_PACK_CATALOGUE=[
       ["g-bag","Gamer bag + current clubs"],["g-shoes","Golf shoes"],["g-gps","Golf GPS / rangefinder"],
@@ -2417,7 +2418,7 @@
        mapsUrl:"https://maps.apple.com/?address=2508%20Navajo%20Blvd%2C%20Holbrook%2C%20AZ%2086025",
        chargerQuery:"Tesla Supercharger Holbrook AZ",
        route:[[34.9381,-104.6825],[35.099215,-106.590972],[35.1697,-107.8909]]},
-      {id:"moms",name:"Sun Lakes, AZ",short:"Mom's",lat:33.2,lng:-111.9,mi:223,miSrc:"manual",
+      {id:"moms",name:"Sun Lakes, AZ",short:"Sun Lakes",lat:33.2,lng:-111.9,mi:223,miSrc:"manual",
        tz:"America/Phoenix",overnight:true,nights:1,home:true,
        route:[[35.0242,-110.6974],[34.2309,-111.3251]]},
       {id:"coalinga",name:"Coalinga, CA",short:"Coalinga",lat:36.2544,lng:-120.2372,mi:580,miSrc:"manual",
