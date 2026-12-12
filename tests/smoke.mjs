@@ -3165,11 +3165,49 @@ const run = async () => {
     sha256(sfCap) === SF_PIN, "changed: " + (sfDiff.join(", ") || "none of the parts — the capture shape itself"));
   });
 
-  /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
+  /* ---- (s) footer rule (port #9): version + build date, no hash. v31 (board ruling, Dec 12 2026): the version
+     lives in ONE constant; the footer and three header stamps read it. The footer check compares with the page's
+     own constant, so no build edits a literal here again. A stamp is an attribute drawn by CSS: it is not part
+     of the page's text, so re-rendering a sub line cannot wipe it and the SF pin never sees it. ---- */
   section("(s) footer", async () => {
+  errors.length = 0;
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v30 · build 2026-12-12");
+  const app = await page.evaluate(() => ({ v: APP.v, build: APP.build }));
+  ok("the one constant holds a whole version number and a build date", Number.isInteger(app.v) && app.v > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(app.build)), JSON.stringify(app));
+  eq("#appVer reads the constant's version and build date", footer, `Mile Marker v${app.v} · build ${app.build}`);
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
+  const source = readFileSync(join(ROOT, "index.html"), "utf8");
+  ok("the footer element is empty in the source: its text comes from the constant", /<div class="appver" id="appVer"><\/div>/.test(source));
+  eq("no line of the source spells out a version and build", (source.match(/v\d+ · build/g) || []).length, 0);
+  /* the three stamps */
+  const stamps = () => page.evaluate(() => ({ ids: [...document.querySelectorAll("[data-ver]")].map(e => e.id).sort().join(","),
+    drawn: ["tripsSub", "tripSub", "infoSub"].map(id => getComputedStyle(document.getElementById(id), "::after").content.replace(/^"|"$/g, "")).join(" | "),
+    text: ["tripsSub", "tripSub", "infoSub"].map(id => document.getElementById(id).innerText).join(" | ") }));
+  await bootWith(null, null);
+  await page.waitForSelector("#page-trip.active");
+  let st = await stamps();
+  eq("the stamp is on the launch header, the Trip sub line and Info, and nowhere else", st.ids, "infoSub,tripSub,tripsSub");
+  eq("each draws the constant's number last on its line, after a dot", st.drawn, [1, 2, 3].map(() => " · v" + app.v).join(" | "));
+  ok("the stamp is not part of any sub line's own text", !new RegExp("v" + app.v + "\\b").test(st.text) && /^\d+ trips? \| .+ \| Sync and app data$/.test(st.text), st.text);
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.evaluate(() => { document.getElementById("scroll").scrollTop = 0; }); await page.waitForTimeout(250);
+    await shot(page, `w${w}-22-stamp-trip.png`);
+    ok(`${w} the Trip sub line with its stamp stays on one line, with no horizontal scroll`, await page.evaluate(() => { const e = document.getElementById("tripSub"), cs = getComputedStyle(e); return e.getBoundingClientRect().height < parseFloat(cs.fontSize) * 2 && document.documentElement.scrollWidth <= document.documentElement.clientWidth; })); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* re-rendering the lines keeps the stamp */
+  await page.evaluate(() => { renderTripHead(); renderTrips(); renderAll(); });
+  eq("re-rendering the Trip head and the Trips list keeps every stamp", JSON.stringify(await stamps()), JSON.stringify(st));
+  await toTrips();
+  eq("the launch sub line reads the trip count and nothing after it", await page.evaluate(() => document.getElementById("tripsSub").innerText), (await page.evaluate(() => Object.keys(state.trips).length)) + " trips");
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-22-stamp-trips.png`); await noTilde(`${w} Trips with the stamp`); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await toInfo();
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-22-stamp-info.png`); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* no trips: the sub line is a sentence, so the stamp follows it with no dot */
+  await bootWith({ trips: {}, meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true } }, null);
+  await page.waitForSelector("#page-trips.active");
+  eq("with no trips the launch line keeps its sentence and the stamp follows it without a dot", await page.evaluate(() => document.getElementById("tripsSub").innerText + " /" + getComputedStyle(document.getElementById("tripsSub"), "::after").content.replace(/^"|"$/g, "") + "/"), "Every trip, its route, its pack list and what it cost. / v" + app.v + "/");
+  ok("no console errors on the footer and stamps", errors.length === 0, errors.join(" | "));
   });
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

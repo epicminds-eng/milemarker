@@ -34,6 +34,10 @@
   .sign .route{font-size:13px;font-weight:600;color:var(--secondary);text-transform:uppercase;letter-spacing:.04em;}
   .sign h1{font-size:34px;font-weight:800;letter-spacing:.2px;margin:2px 0 4px;}
   .sign .sub{font-size:15px;color:var(--secondary);}
+  /* the build's number, last on a header's grey sub line (v31). It is an attribute drawn by CSS, so re-rendering
+     the line cannot wipe it and the page's own text does not change. */
+  .sub[data-ver]::after{content:" · " attr(data-ver);white-space:nowrap;}
+  .sub.sent[data-ver]::after{content:" " attr(data-ver);}   /* after a full sentence: no dot */
   .sign .departline{font-size:15px;font-weight:600;color:var(--blue);margin:0 0 3px;}
 
   /* countdown bar */
@@ -650,7 +654,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v30 · build 2026-12-12</div>
+  <div class="appver" id="appVer"></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -667,6 +671,9 @@
 </nav>
 
 <script>
+  /* THE VERSION (v31): one constant. The footer and the header stamps read it and nothing else names a build.
+     Every build: v goes up by one and build is that build's date. */
+  var APP={v:31,build:"2026-12-12"};
   /* =========================================================================
      Mile Marker — one object in localStorage "mileMarker_v1":
        { settings, templates, trips:{ [id]:Trip }, meta }
@@ -2964,8 +2971,9 @@
     var wrap=$("tripsList");if(!wrap)return;wrap.innerHTML="";
     var list=sortedTrips();
     $("tripsSub").textContent=list.length
-      ?(list.length+" trip"+(list.length===1?"":"s")+" · tap one to open it")
+      ?(list.length+" trip"+(list.length===1?"":"s"))
       :"Every trip, its route, its pack list and what it cost.";
+    $("tripsSub").classList.toggle("sent",!list.length);
     if(!list.length){
       wrap.appendChild(el("div","tripsempty","No trips yet.<br>Start one and everything else hangs off it."));
       return;
@@ -3301,6 +3309,9 @@
   syncCarmelCharges();   /* every boot, after the seed: sessions added to CARMEL_CHARGES since this trip was seeded */
   syncCarmelExpenses();   /* every boot: receipts added to CARMEL_EXPENSES, or re-priced there, since this trip was seeded */
   patchCarmelHomeLeg();   /* once per install: the drive-home times, Nov 30 */
+  /* the footer and the three header stamps, from the one constant */
+  $("appVer").textContent="Mile Marker v"+APP.v+" · build "+APP.build;
+  ["tripsSub","tripSub","infoSub"].forEach(function(id){$(id).setAttribute("data-ver","v"+APP.v);});
   refreshRestore();
   buildRoute();
   if(activeTripId&&state.trips[activeTripId]){
