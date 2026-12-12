@@ -2506,6 +2506,74 @@ const run = async () => {
   await cleanAfter("Restore the SF trip");
   ok("no console errors on the seed rule", errors.length === 0, errors.join(" | "));
 
+  /* ---- (ad) stored pack rows read the catalogue's label (v23) ----
+     Board ruling, Dec 11 2026: the catalogue reads kinds of things and no longer carries a documents group.
+     A stored row whose id is in the catalogue takes the catalogue's label; a row with any other id is left
+     exactly as it is, with its group and its tick. Fixtures carry markers, never a label the catalogue had. */
+  console.log("\n(ad) stored pack rows read the catalogue's label");
+  errors.length = 0;
+  await bootWith(null, null);
+  const catRule = await page.evaluate(() => { const ids = SF_PACK_CATALOGUE.map(r => r[0]);
+    return { n: ids.length, dupes: ids.length - new Set(ids).size, empty: SF_PACK_CATALOGUE.filter(r => typeof r[1] !== "string" || !r[1].trim()).length, docs: ids.filter(i => /^d-/.test(i)).length }; });
+  ok("the catalogue was examined", catRule.n > 0, "no rows");
+  eq("catalogue rule: every id is unique, every label is a non-empty string, and no id is in the documents group", [catRule.dupes, catRule.empty, catRule.docs].join(" "), "0 0 0");
+  /* a fresh install has no pack rows, so the pass has nothing to write: the stored SF trip is the same bytes after a reload */
+  const freshSf = await page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem("mileMarker_v1")).trips["sf-2026"]));
+  await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active"); await page.waitForTimeout(250);
+  ok("a fresh install's stored SF trip is byte-identical after a reload, pack rows empty", freshSf.length > 2 && (await page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem("mileMarker_v1")).trips["sf-2026"]))) === freshSf && JSON.parse(freshSf).pack.items.length === 0);
+  /* three stored rows, each with marker text and a tick: one catalogue id, one typed on the trip, one the catalogue does not carry */
+  const packPlant = () => page.evaluate(() => {
+    const st = JSON.parse(localStorage.getItem("mileMarker_v1")), t = st.trips["sf-2026"], catId = SF_PACK_CATALOGUE[0][0];
+    t.pack.items = [{ id: catId, t: "SENTINEL-PACK catalogue row", group: "car" }, { id: "pi-1700000000000", t: "KEEPMARK typed row", group: "This trip" }, { id: "zz-kept", t: "KEEPMARK uncatalogued row", group: "ship" }];
+    t.pack.packed = {}; t.pack.items.forEach(i => { t.pack.packed[i.id] = true; });
+    return { state: st, catId };
+  });
+  const packNow = () => page.evaluate(() => { const t = JSON.parse(localStorage.getItem("mileMarker_v1")).trips["sf-2026"], title = {}; SF_PACK_CATALOGUE.forEach(r => { title[r[0]] = r[1]; });
+    return { rows: t.pack.items.map(i => i.id + "|" + i.group).join(","), ticks: JSON.stringify(t.pack.packed, Object.keys(t.pack.packed).sort()),
+      cat: t.pack.items.filter(i => title[i.id] !== undefined).map(i => i.t === title[i.id]), kept: t.pack.items.filter(i => title[i.id] === undefined).map(i => i.t).join(" / "),
+      sentinel: (localStorage.getItem("mileMarker_v1") || "").indexOf("SENTINEL-PACK") >= 0 }; });
+  const pp = await packPlant();
+  const wantRows = pp.state.trips["sf-2026"].pack.items.map(i => i.id + "|" + i.group).join(","), wantTicks = JSON.stringify(pp.state.trips["sf-2026"].pack.packed, Object.keys(pp.state.trips["sf-2026"].pack.packed).sort());
+  ok("the planted store carries the marker label on a catalogue row", JSON.stringify(pp.state).indexOf("SENTINEL-PACK") >= 0 && typeof pp.catId === "string");
+  await bootWith(pp.state, "sf-2026");
+  await page.waitForTimeout(250);
+  let pk = await packNow();
+  ok("boot: the stored catalogue row reads the catalogue's label, and the marker label is gone from storage", pk.cat.length === 1 && pk.cat[0] === true && pk.sentinel === false, JSON.stringify(pk));
+  eq("boot: the typed row and the row the catalogue does not carry keep their own text", pk.kept, "KEEPMARK typed row / KEEPMARK uncatalogued row");
+  eq("boot: ids, groups and order are unchanged", pk.rows, wantRows);
+  eq("boot: every tick is unchanged", pk.ticks, wantTicks);
+  const packOnce = await page.evaluate(() => localStorage.getItem("mileMarker_v1"));
+  await page.reload(); await page.waitForSelector("#page-trip.active, #page-trips.active"); await page.waitForTimeout(250);
+  ok("boot: a second load changes no byte of the stored state", packOnce.length > 2 && (await page.evaluate(() => localStorage.getItem("mileMarker_v1"))) === packOnce);
+  /* a sync merge where the remote copy of the catalogue row is newer and carries a marker label */
+  const packMerge = await page.evaluate(catId => {
+    const rs = JSON.parse(JSON.stringify(state)), row = rs.trips["sf-2026"].pack.items.find(i => i.id === catId), p = "trips.sf-2026.pack.items." + catId;
+    row.t = "SENTINEL-PACK remote label"; rs.meta = { touched: {} }; rs.meta.touched[p] = (state.meta.touched[p] || 0) + 1000;
+    const n = mergeRemote(rs); persistQuiet();
+    const again = mergeRemote(JSON.parse(JSON.stringify(rs))); persistQuiet();
+    return { n, again, memory: JSON.stringify(state.trips).indexOf("SENTINEL-PACK") >= 0 };
+  }, pp.catId);
+  pk = await packNow();
+  ok("sync merge with a newer remote row: the merge took it, and the row reads the catalogue's label again, in memory and in storage", packMerge.n > 0 && packMerge.memory === false && pk.cat.length === 1 && pk.cat[0] === true && pk.sentinel === false, JSON.stringify([packMerge, pk]));
+  eq("sync merge: the other rows, the groups, the order and the ticks are unchanged, and a second pull changes nothing", [pk.kept, pk.rows === wantRows, pk.ticks === wantTicks, packMerge.again].join(" · "), "KEEPMARK typed row / KEEPMARK uncatalogued row · true · true · 0");
+  /* an sf-move export pasted through Import: rows the paste builds carry catalogue labels; the kept rows and every tick stay */
+  await page.evaluate(txt => { document.getElementById("dataPaste").value = txt; document.getElementById("dataImport").click(); }, sfExport);
+  await page.waitForTimeout(400);
+  pk = await packNow();
+  ok("sf-move paste: it built catalogue rows, and every one reads the catalogue's label", pk.cat.length > 0 && pk.cat.every(Boolean) && pk.sentinel === false, JSON.stringify(pk.cat));
+  eq("sf-move paste: the typed row and the uncatalogued row are still there with their own text", pk.kept, "KEEPMARK typed row / KEEPMARK uncatalogued row");
+  ok("sf-move paste: no tick was lost", Object.keys(JSON.parse(wantTicks)).every(id => JSON.parse(pk.ticks)[id] === true), pk.ticks);
+  for (const w of [390, 1194]) {
+    await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+    await page.evaluate(() => { document.getElementById("nav-pack").click(); const r = document.querySelector("#page-pack .pcheck"); if (r) (r.closest(".card") || r).scrollIntoView({ block: "start" }); });
+    await page.waitForTimeout(400);
+    await shot(page, `w${w}-18-pack-after-paste.png`);
+    await noTilde(`${w} Pack after an sf-move paste`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => document.getElementById("nav-trip").click());
+  ok("no console errors on the pack labels", errors.length === 0, errors.join(" | "));
+
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
   console.log("\nsf-2026 pin");
   const sfCap = await captureSf(browser);
@@ -2520,7 +2588,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   console.log("\n(s) footer");
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v22 · build 2026-12-11");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v23 · build 2026-12-11");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */

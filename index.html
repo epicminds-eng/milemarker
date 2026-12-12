@@ -613,7 +613,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v22 · build 2026-12-11</div>
+  <div class="appver" id="appVer">Mile Marker v23 · build 2026-12-11</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -2234,7 +2234,7 @@
       Object.keys(state.trips).forEach(function(id){normalizeTrip(state.trips[id]);});
       /* a stop is one leaf, so a merge that takes one from another device takes all of it: put the seed's
          stops back on the SF trip, whatever revision either side says it is on */
-      if(state.trips[SF_TRIP_ID])seedStops(state.trips[SF_TRIP_ID],IMPORT_SF());
+      if(state.trips[SF_TRIP_ID]){seedStops(state.trips[SF_TRIP_ID],IMPORT_SF());retitlePack(state.trips[SF_TRIP_ID]);}   /* a pack row is one leaf too */
     }
     return changed;
   }
@@ -2355,15 +2355,15 @@
   var SF_PACK_CATALOGUE=[
       ["g-bag","Gamer bag + current clubs"],["g-shoes","Golf shoes"],["g-gps","Golf GPS / rangefinder"],
       ["g-glove","Gloves (playing)"],["g-balls","Balls + tees + essentials pouch"],["g-rain","Rain gear / umbrella"],
-      ["g-launch","Launch monitor (Approach)"],["g-net","Hitting net"],["g-mats","Hitting mats + putting green"],
+      ["g-launch","Launch monitor"],["g-net","Hitting net"],["g-mats","Hitting mats + putting green"],
       ["g-headcovers","Headcover collection"],["g-shelf","Ball / accessory shelf stock"],
-      ["g-bk-here","Backup set A — stays here (Chicago set)"],["g-bk-uncle","Backup set B — uncle's place"],
+      ["g-bk-here","Backup set A"],["g-bk-uncle","Backup set B"],
       ["g-bk-extra","Any set beyond two — sell or donate"],["g-mystery1","Mystery golf bag #1 — dump + sort"],
-      ["g-mystery2","Mystery golf bag #2 — dump + sort"],["w-bodies","Camera bodies (Canon)"],["w-lenses","Lenses"],
-      ["w-batteries","Batteries + chargers + card readers"],["w-cards","Memory cards"],["w-macbook","M5 MacBook Pro"],
-      ["w-drives","PRO-G40 + all backup drives"],["w-tripods","Tripods / stands / rigs"],["w-audio","Mics / audio kit"],
-      ["w-imac","iMac"],["w-monitor","External monitor + arm"],["w-vision","Vision Pro"],["w-homepod","HomePod"],
-      ["w-printer","Printer"],["w-hue","Hue bridge + smart bulbs"],["w-lapdesk","Lap desk"],
+      ["g-mystery2","Mystery golf bag #2 — dump + sort"],["w-bodies","Camera bodies"],["w-lenses","Lenses"],
+      ["w-batteries","Batteries + chargers + card readers"],["w-cards","Memory cards"],["w-macbook","Laptop"],
+      ["w-drives","Work drive + backup drives"],["w-tripods","Tripods / stands / rigs"],["w-audio","Mics / audio kit"],
+      ["w-imac","Desktop"],["w-monitor","External monitor + arm"],["w-vision","Headset"],["w-homepod","Smart speaker"],
+      ["w-printer","Printer"],["w-hue","Smart bulbs + bridge"],["w-lapdesk","Lap desk"],
       ["w-lamp","Cordless table lamp"],["w-mirror","Full-length mirror"],["c-rain","Rain shell / waterproof jacket"],
       ["c-coat","Warm coat"],["c-light-jacket","Light jacket / overshirt"],["c-hoodies","Hoodies / sweatshirts"],
       ["c-sweaters","Sweaters / knits"],["c-tees","T-shirts"],["c-longsleeve","Long-sleeve / henleys"],
@@ -2373,30 +2373,22 @@
       ["c-beanie","Beanie / warm hat"],["c-cap","Cap / sun hat (summer)"],["c-scarf","Scarf"],
       ["c-socks","Everyday socks"],["c-underwear","Underwear"],["c-boots","Boots"],["c-sneakers","Everyday sneakers"],
       ["c-dress","Dress / nicer shoes"],["c-sandals","Sandals / summer shoes"],["c-summer-box","Summer overflow box"],
-      ["wo-15","15 lb dumbbell pair"],["wo-10","10 lb dumbbell pair"],["wo-bench","FLYBIRD adjustable bench"],
-      ["wo-ab","Merach AB coaster"],["wo-mace","Steel mace"],["wo-kb","Kettlebell"],
+      ["wo-15","15 lb dumbbell pair"],["wo-10","10 lb dumbbell pair"],["wo-bench","Adjustable bench"],
+      ["wo-ab","Ab coaster"],["wo-mace","Steel mace"],["wo-kb","Kettlebell"],
       ["wo-ankle","Adjustable ankle/wrist weights"],["wo-gloves","Weighted gloves"],
       ["wo-blue","Blue neoprene dumbbells (light pair)"],["wo-slant","Slant board / calf stretcher"],
       ["k-knives","Knives + cutting board"],["k-castiron","Cast iron skillet"],
       ["k-pans","Daily pans (wok / grill pan / skillet)"],["k-coffee","Coffee setup"],
-      ["k-bottles","Water bottles (Hydro Flask / Yeti)"],["k-airfryer","Typhur air fryer"],
-      ["k-blender","Blender (Ninja)"],["k-containers","Food storage containers"],
+      ["k-bottles","Water bottles"],["k-airfryer","Air fryer"],
+      ["k-blender","Blender"],["k-containers","Food storage containers"],
       ["k-utensils","Cooking utensils + tools"],["k-pepper","Pepper mill + spices"],["k-supplements","Supplement shelf"],
       ["k-yeti","YETI cooler"],["k-insmeer","Insmeer cooler"],["r-skates","Rollerblades"],
       ["r-pads","Pads (knee / elbow / wrist)"],["r-helmet","Helmet"],["r-tool","Skate tool / Allen keys"],
       ["r-wheels","Spare wheels"],["r-bearings","Spare bearings"],["r-laces","Spare laces / liners"],
       ["r-bag","Skate bag / backpack"],["r-old","Old / backup skates"],["h-towels","Three good towels"],
       ["h-toiletries","All toiletries + essentials"],["h-firstnight","First-night toiletry bag — packed separately"],
-      ["h-rx","Prescriptions refilled before the drive"],["h-bags","Clear plastic zip bags (packing supply)"],
-      ["h-bedding","Bedding — DON'T pack"],["h-suitcase1","Suitcase 1 (to Joey)"],["h-suitcase2","Suitcase 2 (to Joey)"],
-      ["d-passport","Passport"],["d-birth","Birth certificate"],["d-ssn","Social Security card"],
-      ["d-title","Tesla title + registration"],["d-carloan","Purchase / loan paperwork"],
-      ["d-tax","Tax returns (last few years)"],["d-checks","Checkbooks + spare cards"],
-      ["d-policies","Insurance policies"],["d-estate","Wills / POA / trust docs (if any)"],
-      ["d-medical","Medical records"],["d-kane","Kane's records / papers"],["d-cash","Cash reserve"],
-      ["d-valuables","Jewelry / small valuables"],["d-sentimental","Sentimental irreplaceables"],
-      ["d-2fa","2FA / password recovery codes"],["d-crypto","Seed phrases / hardware wallet (if any)"],
-      ["d-keys","Spare house / safe keys"]
+      ["h-rx","Prescriptions"],["h-bags","Clear plastic zip bags (packing supply)"],
+      ["h-bedding","Bedding — DON'T pack"],["h-suitcase1","Suitcase 1"],["h-suitcase2","Suitcase 2"]
   ];
   function IMPORT_SF(){
     var stops=[
@@ -2977,6 +2969,18 @@
      anything in `removed` is not packed at all and so is not an item. Ids are the catalogue's, which is
      why a pasted `packed` still lands on them. */
   var PACK_GROUP_FOR={car:"car",ship:"ship",joey:"joey",undecided:"undecided"};
+  /* Stored pack rows read the catalogue's label (v23). A stored row whose id is in the catalogue takes the
+     catalogue's label, and the label is the only thing written. A row with any other id — typed on this trip,
+     or one the catalogue does not carry — is never read or written, and groups, order and ticks are left alone.
+     Returns true when a label changed. Only the SF trip is passed in: its rows are the only ones the catalogue builds. */
+  function retitlePack(t){
+    if(!t||!t.pack||!t.pack.items||!t.pack.items.length)return false;
+    var title={},changed=false;SF_PACK_CATALOGUE.forEach(function(r){title[r[0]]=r[1];});
+    t.pack.items.forEach(function(it){
+      if(it&&title[it.id]!==undefined&&it.t!==title[it.id]){it.t=title[it.id];changed=true;}
+    });
+    return changed;
+  }
   function packFromDisp(t,disp,removed){
     if(!disp||typeof disp!=="object")return 0;
     var title={};SF_PACK_CATALOGUE.forEach(function(r){title[r[0]]=r[1];});
@@ -3169,6 +3173,7 @@
      "Restore the SF trip" at the bottom of the Trips list does the same thing on demand. */
   if(!Object.keys(state.trips).length&&!state.meta.sfSeededV1)seedSFTrip();
   else refreshSFSeed();   /* an SF trip built from an older revision is brought forward, never rebuilt */
+  if(retitlePack(state.trips[SF_TRIP_ID]))saveSeed(state);   /* stored pack rows read the catalogue's label; writes only when one changed */
   seedCarmel();   /* once per install, after the SF pair so a fresh install still opens on the SF trip, before the first route build */
   patchCarmelRoute();   /* once per install, after the seed: a Carmel trip seeded before v11 gains its road line and road miles */
   syncCarmelCharges();   /* every boot, after the seed: sessions added to CARMEL_CHARGES since this trip was seeded */
