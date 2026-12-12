@@ -167,10 +167,14 @@ const REST = {
    v25 re-pinned the two Trip parts only, by board ruling (Dec 11 2026: a finished trip draws no row for a leg with
    no stamp). Before the re-pin the Trip text at each width differed from the v24 capture only by removed lines,
    one "Rolling" and one "Leave <stop>" per later leg; Stats, Spend, the stored JSON and the active part were
-   byte-identical. */
+   byte-identical.
+   v27 re-pinned the two Trip parts only, by board ruling (Dec 12 2026: a missing time offers an "Add time" link).
+   Before the re-pin the Trip text at each width, with every line equal to "Add time" deleted, was byte-identical
+   to the v26 capture, and the number deleted was the number of missing times in the stored trip; Stats, Spend,
+   the stored JSON and the active part were byte-identical. */
 const SF_PIN_CLOCK = 1790256636339;   /* the fixture generator's CLOCK */
-const SF_PIN = "c549de7da8f01f573cbcf7a0e0a4d914688fd516fde9a6137edfc086b3851b35";
-const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "d78d821cfc93", "w390.stats": "c671ee848406", "w390.spend": "6893244d4c1a", "w390.json": "1fa571ddbc43", "w1194.active": "7219c6240efb", "w1194.trip": "8ba4107b06fe", "w1194.stats": "c671ee848406", "w1194.spend": "6893244d4c1a", "w1194.json": "1fa571ddbc43"};
+const SF_PIN = "7d62b2b81e3c7cbd7681a29f1ed5fbc7d63aaf63055a53c449a9cfde5fbc7b22";
+const SF_PIN_PARTS = {"w390.active": "7219c6240efb", "w390.trip": "69901e9f076d", "w390.stats": "c671ee848406", "w390.spend": "6893244d4c1a", "w390.json": "1fa571ddbc43", "w1194.active": "7219c6240efb", "w1194.trip": "ddde7edf5283", "w1194.stats": "c671ee848406", "w1194.spend": "6893244d4c1a", "w1194.json": "1fa571ddbc43"};
 const sha256 = v => createHash("sha256").update(v).digest("hex");
 const captureSf = async browser => {
   const out = {};
@@ -276,9 +280,9 @@ const run = async () => {
   };
   const stopCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
     stop: c.getAttribute("data-stop"), arrivedRow: c.querySelectorAll(".check").length, wheels: c.querySelectorAll(".daterow").length,
-    rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | "),
-    order: [...c.children].filter(e => e.classList.contains("check") || e.classList.contains("rollrow"))
-      .map(e => e.classList.contains("check") ? "arrived-row" : [...e.children].map(x => x.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join("+")).join(" > ") })));
+    rows: [...c.querySelectorAll(".rollrow")].filter(r => r.querySelector(":scope > :not(.addtime)")).length, stamps: [...c.querySelectorAll(".rollrow > :not(.addtime)")].map(e => e.textContent.trim()).join(" | "),
+    order: [...c.children].filter(e => e.classList.contains("check") || (e.classList.contains("rollrow") && e.querySelector(":scope > :not(.addtime)")))
+      .map(e => e.classList.contains("check") ? "arrived-row" : [...e.children].filter(x => !x.classList.contains("addtime")).map(x => x.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join("+")).join(" > ") })));
   const storedTrip = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")).trips[T().id]);
   /* tap a control inside one stop's card; false when it is not there (so the caller prints a FAIL by name) */
   const tapIn = async (id, sel, text) => {
@@ -300,10 +304,11 @@ const run = async () => {
      ("Leave <stop left>", or "Left <stop left> <time>" once stamped) and what the card of the stop it reaches
      actually draws apart from its own Arrived time. v25: on a finished trip (more than one stop, the last one
      arrived; read here from the stops and the log, not from the app's own helper) a leg with no stored time
-     must draw nothing, on the start card too. */
+     must draw no stamp and no button, on the start card too. v27: what it draws instead is the Add time link,
+     which these helpers leave out of their lists; section (af) checks the link itself. */
   const legPlacement = () => page.evaluate(() => {
     const t = T(), stops = RT.stops, card = id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
-    const legText = c => !c ? ["(no card)"] : [...c.children].filter(e => e.classList.contains("rollrow")).flatMap(e => [...e.children])
+    const legText = c => !c ? ["(no card)"] : [...c.children].filter(e => e.classList.contains("rollrow")).flatMap(e => [...e.children]).filter(e => !e.classList.contains("addtime"))
       .map(e => e.textContent.trim()).filter(x => !/^Arrived\b/.test(x));
     const finished = stops.length > 1 && !!t.log.arrived[stops[stops.length - 1].id], legs = [];
     for (let i = 2; i < stops.length; i++) {
@@ -1719,7 +1724,7 @@ const run = async () => {
     ok(`${label}: every later leg draws on the card of the stop it reaches, worded for the stop it left, and that card draws no other leg`,
       p.legs.length > 0 && p.legs.every(l => l.got === l.want), JSON.stringify(p.legs.filter(l => l.got !== l.want)));
     ok(`${label}: each leg that draws sits above that card's Arrived row`, p.legs.length > 0 && p.legs.every(l => l.want === "" || l.above), JSON.stringify(p.legs.filter(l => l.want !== "" && !l.above).map(l => l.leg)));
-    if (p.finished) ok(`${label}: finished, so a leg with no stored time draws nothing on the card it reaches`, p.legs.filter(l => !l.stamped).every(l => l.want === "" && l.got === ""), JSON.stringify(p.legs.filter(l => !l.stamped)));
+    if (p.finished) ok(`${label}: finished, so a leg with no stored time draws no stamp and no button on the card it reaches`, p.legs.filter(l => !l.stamped).every(l => l.want === "" && l.got === ""), JSON.stringify(p.legs.filter(l => !l.stamped)));
     ok(`${label}: the card of the first stop reached draws no leg (its leg rolls from the start card)`, p.first === "", p.first);
     if (p.finished) ok(`${label}: finished, so the start card reads Rolled <time> when the first leg has one and nothing when it has none: no Rolling, no Leave, no Left, no Arrived`,
       p.start === p.startWant && p.startArrived === 0, JSON.stringify([p.start, p.startWant]) + " / Arrived parts: " + p.startArrived);
@@ -1919,14 +1924,9 @@ const run = async () => {
   ok("Carmel as seeded, fixture: finished, no stored time for the first leg, a stored time for the drive home", tf.lastArrived && tf.unstamped.indexOf(tf.ids[1]) >= 0 && tf.stamped.indexOf(tf.ids[tf.ids.length - 1]) >= 0, JSON.stringify(tf));
   eq("Carmel as seeded: the start card keeps Wheels up and draws no stamp row and no button", [sc[0].wheels, sc[0].rows, sc[0].stamps].join(" / "), "1 / 0 / ");
   eq("…and the last card still reads Left Carmel, above its Arrived row, then the Arrived time", sc[sc.length - 1].order, "Left Carmel <time> > arrived-row > Arrived <time>");
-  const startAir = await page.evaluate(() => {
-    const c = document.querySelector("#page-trip .tripstop"), inp = c.querySelector(".daterow input"), probe = document.createElement("div");
-    probe.style.cssText = "position:absolute;visibility:hidden;height:var(--s3)"; document.body.appendChild(probe);
-    const token = probe.getBoundingClientRect().height; probe.remove();
-    return { token, air: c.getBoundingClientRect().bottom - inp.getBoundingClientRect().bottom, lastIsDate: c.lastElementChild.classList.contains("daterow") };
-  });
-  /* measured in layout pixels at 2x, so allow half a pixel of rounding */
-  ok("…and that start card ends on Wheels up with the scale's --s3 of air below the input", startAir.lastIsDate && startAir.token > 0 && startAir.air >= startAir.token - 0.5, JSON.stringify(startAir));
+  /* v27 retired the check of the Start card's closing air by ruling: with no stored time for the first leg the
+     card now ends on its Add time row, so there is no card that ends on Wheels up to measure here */
+  eq("…and that start card ends on the row that holds its Add time link", await page.evaluate(() => { const c = document.querySelector("#page-trip .tripstop"), l = c.lastElementChild; return l.classList.contains("rollrow") && l.querySelectorAll(".addtime").length; }), 1);
   await shotCard(tf.ids[0], "finished-carmel-seeded", "finished Carmel stops");
   /* 4. the stored status is not what decides: tick the last Arrived, then un-tick it. The stored status stays
         "done"; the trip is no longer finished, so its buttons must be back. */
@@ -1958,6 +1958,155 @@ const run = async () => {
   await page.waitForTimeout(200);
   ok("opening both seeded trips writes no stamp: rolled, arrived and arrivedAt are byte-identical before and after", stampsFresh.length > 20 && (await stampsStored()) === stampsFresh, stampsFresh.length + " bytes before");
   ok("no console errors on a finished trip's cards", errors.length === 0, errors.join(" | "));
+  });
+
+  /* ---- (af) Add time (v27) ----
+     Board ruling, Dec 12 2026: a leg or an arrival with no stored time offers a quiet "Add time" link. It opens
+     the time editor empty and writes only on Save, dated to its own day: the day in the header of the card of
+     the stop the leg reaches (for an arrival, that stop's own card), never the clock's date. A finished trip
+     offers it for every missing time; a trip that is not finished only once that day is today or earlier. The
+     link's own text is always "Add time"; its grey prefix is drawn by CSS. */
+  section("(af) Add time", async () => {
+  errors.length = 0;
+  /* every Add time link on the page, by card: its text, its prefix, and what stands beside it in its row */
+  const addLinks = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].flatMap(c => [...c.querySelectorAll(".rollrow > .addtime")].map(e => ({
+    stop: c.getAttribute("data-stop"), text: e.textContent.trim(), l: e.getAttribute("data-l") || "", aria: e.getAttribute("aria-label") || "",
+    beside: [...e.parentNode.children].filter(x => x !== e).map(x => x.textContent.trim()).join("+"),
+    aboveCheck: [...c.children].indexOf(e.parentNode) < [...c.children].findIndex(x => x.classList.contains("check")) }))));
+  /* what the stored trip says should be offered, worked out here from the stops, the log and the calendar */
+  const wantLinks = () => page.evaluate(() => {
+    const t = T(), st = RT.stops, fin = st.length > 1 && !!t.log.arrived[st[st.length - 1].id], today = ymd(new Date()), out = [];
+    const own = k => ymd(addDays(departDate(), RT.OFF[k] || 0));
+    for (let k = 1; k < st.length; k++) {
+      if (!(fin || own(k) <= today)) continue;
+      const from = st[k - 1].short || st[k - 1].name;
+      if (!t.log.rolled[st[k].id]) out.push({ stop: k === 1 ? st[0].id : st[k].id, l: fin ? (k === 1 ? "Rolled" : "Left " + from) : "" });
+      if (!t.log.arrivedAt[st[k].id]) out.push({ stop: st[k].id, l: "Arrived" });
+    }
+    return { fin, want: out, missing: st.slice(1).reduce((n, s) => n + (t.log.rolled[s.id] ? 0 : 1) + (t.log.arrivedAt[s.id] ? 0 : 1), 0) };
+  });
+  const key = a => a.map(x => x.stop + ":" + x.l).sort().join(" | ");
+  const tapLink = (id, l) => page.evaluate(([id, l]) => {
+    const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
+    const b = c && [...c.querySelectorAll(".rollrow > .addtime")].find(e => (e.getAttribute("data-l") || "") === l);
+    if (!b) return false; b.click(); return true; }, [id, l]);
+  const editor = id => page.evaluate(id => { const ed = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"] .stampEd');
+    return ed ? { value: ed.querySelector("input").value, buttons: [...ed.querySelectorAll("button")].map(b => b.textContent.trim()).join("+") } : null; }, id);
+  const tapEd = (id, text) => page.evaluate(([id, text]) => { const ed = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"] .stampEd');
+    const b = ed && [...ed.querySelectorAll("button")].find(x => x.textContent.trim() === text); if (!b) return false; b.click(); return true; }, [id, text]);
+  /* the date a stored time carries, and the date in the header of one card */
+  const headerHolds = (iso, id) => page.evaluate(([iso, id]) => { const h = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"] .sh .day').textContent;
+    return /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(String(iso)) && h.indexOf(fmtDay(parseLocalISO(iso))) >= 0; }, [iso, id]);
+  const storedState = () => page.evaluate(() => localStorage.getItem("mileMarker_v1"));
+  const oneCard = async (id, name) => {
+    for (const w of [390, 1194]) {
+      await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 });
+      await page.evaluate(id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]').scrollIntoView({ block: "center" }), id);
+      await page.waitForTimeout(300);
+      await shot(page, `w${w}-18-${name}.png`);
+      ok(`${w} ${name}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth));
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+  };
+
+  /* 1. the finished SF trip on a fresh install: a link for every missing time, and nothing else new */
+  await bootWith(null, null);
+  await page.evaluate(() => openTrip("sf-2026"));
+  await page.waitForTimeout(200);
+  let w = await wantLinks(), got = await addLinks();
+  ok("sf-2026 fixture: finished, with missing leg times and missing arrival times", w.fin && w.missing > 1 && w.want.some(x => x.l === "Arrived") && w.want.some(x => /^Left /.test(x.l)), JSON.stringify(w));
+  eq("sf-2026: one Add time link for every missing time, on the card of the stop it belongs to, and none where a time is stored", key(got), key(w.want));
+  eq("…as many links as the stored trip has missing times", got.length, w.missing);
+  ok("…each link's own text is exactly Add time, with its prefix kept out of the text", got.length > 0 && got.every(x => x.text === "Add time" && x.aria === "Add " + x.l + " time"), JSON.stringify(got.filter(x => x.text !== "Add time")));
+  ok("…a leg's link sits above its card's Arrived row, an arrival's under it", got.filter(x => x.stop !== w.want[0].stop || x.l !== "Rolled").every(x => x.l === "Arrived" ? !x.aboveCheck : x.aboveCheck), JSON.stringify(got));
+  eq("…and a finished trip still draws no Rolling or Leave button", await page.evaluate(() => document.querySelectorAll("#page-trip .tripstop .rollrow > button.btn").length), 0);
+  const ids = await page.evaluate(() => RT.stops.map(s => s.id)), mid = ids[Math.min(3, ids.length - 1)];
+  const midFrom = await page.evaluate(id => { const i = RT.stops.findIndex(s => s.id === id), f = RT.stops[i - 1]; return f.short || f.name; }, mid);
+  await oneCard(ids[0], "addtime-sf-start");
+  await oneCard(mid, "addtime-sf-middle");
+  /* 2. the link opens an empty editor with Save and Cancel; nothing is written until Save has a time */
+  const before = await storedState();
+  ok("a later leg's link is there to tap", await tapLink(mid, "Left " + midFrom));
+  eq("the editor opens empty, with Save and Cancel and no Clear", JSON.stringify(await editor(mid)), JSON.stringify({ value: "", buttons: "Save+Cancel" }));
+  eq("…and opening it wrote nothing", await storedState(), before);
+  ok("Save is there to tap with no time typed", await tapEd(mid, "Save"));
+  eq("an empty Save writes nothing and leaves the editor open", [(await storedState()) === before, !!(await editor(mid))].join(" "), "true true");
+  await oneCard(mid, "addtime-editor-open");
+  if (!(await editor(mid))) await tapLink(mid, "Left " + midFrom);   /* a resize may redraw the card; the editor is reopened for the next step */
+  ok("Cancel is there to tap", await tapEd(mid, "Cancel"));
+  eq("Cancel writes nothing and the link is back", [(await storedState()) === before, key(await addLinks()) === key(w.want)].join(" "), "true true");
+  await page.evaluate(() => renderTripStops());
+  eq("a re-render writes nothing either", await storedState(), before);
+  /* 3. Save on a leg: the stop the leg reaches, that card's own day, the typed time; nothing else changes */
+  const tripBefore = await storedTrip();
+  ok("the link opens again", await tapLink(mid, "Left " + midFrom));
+  ok("…and saves 09:05", await setStamp(mid, "09:05"));
+  let tr = await storedTrip();
+  ok("a leg's Save writes log.rolled under the stop the leg reaches, dated to the day in that card's header, at the typed time", String(tr.log.rolled[mid]).slice(11) === "09:05" && await headerHolds(tr.log.rolled[mid], mid), String(tr.log.rolled[mid]));
+  /* a Save refreshes the stored status, as a tick of Arrived does: the seed stores "live" for this finished trip */
+  eq("…the stored status now reads what the trip is", tr.status, "done");
+  delete tr.log.rolled[mid]; tr.status = tripBefore.status;
+  eq("…and nothing else in the stored trip changes", JSON.stringify(tr), JSON.stringify(tripBefore));
+  sc = await stopCards();
+  ok("…the card now reads Left <stop> 9:05 AM and that link is gone", sc.find(c => c.stop === mid).stamps.indexOf("Left " + midFrom + " 9:05 AM") === 0 && !(await addLinks()).some(x => x.stop === mid && /^Left /.test(x.l)), JSON.stringify(sc.find(c => c.stop === mid)));
+  /* 4. Save on an arrival that was ticked with no time */
+  ok("an arrival's link is there to tap", await tapLink(ids[1], "Arrived"));
+  ok("…and saves 17:45", await setStamp(ids[1], "17:45"));
+  tr = await storedTrip();
+  ok("an arrival's Save writes log.arrivedAt for that stop, dated to its own card's day, and the stop stays arrived", String(tr.log.arrivedAt[ids[1]]).slice(11) === "17:45" && await headerHolds(tr.log.arrivedAt[ids[1]], ids[1]) && tr.log.arrived[ids[1]] === true, JSON.stringify([tr.log.arrivedAt[ids[1]], tr.log.arrived[ids[1]]]));
+  /* 5. a leg that leaves after two nights takes the day it is driven, not the day of the card it leaves */
+  await bootWith(null, null);
+  await page.evaluate(() => { openTrip("carmel-2026"); const t = T(), last = RT.stops[RT.stops.length - 1].id; delete t.log.rolled[last]; save(state); renderTripStops(); });
+  w = await wantLinks(); got = await addLinks();
+  const cIds = await page.evaluate(() => RT.stops.map(s => s.id)), cLast = cIds[cIds.length - 1];
+  ok("Carmel fixture: finished, the stop before the last is a stay of more than one night, and the drive home has no time", w.fin && await page.evaluate(() => nightsOf(RT.stops[RT.stops.length - 2]) > 1 && !T().log.rolled[RT.stops[RT.stops.length - 1].id]), JSON.stringify(w));
+  eq("Carmel: the links are the missing times", key(got), key(w.want));
+  ok("the drive home's link is on the last card", await tapLink(cLast, "Left Carmel"));
+  ok("…and saves 15:11", await setStamp(cLast, "15:11"));
+  tr = await storedTrip();
+  ok("a leg out of a two-night stay is dated to the day in the header of the card it reaches", String(tr.log.rolled[cLast]).slice(11) === "15:11" && await headerHolds(tr.log.rolled[cLast], cLast) && !(await headerHolds(tr.log.rolled[cLast], cIds[1])), String(tr.log.rolled[cLast]));
+  ok("the first leg's link is on the start card, prefixed Rolled", await tapLink(cIds[0], "Rolled"));
+  ok("…and saves 12:57", await setStamp(cIds[0], "12:57"));
+  tr = await storedTrip();
+  ok("the first leg's Save writes under the first stop reached, dated to that stop's day", String(tr.log.rolled[cIds[1]]).slice(11) === "12:57" && await headerHolds(tr.log.rolled[cIds[1]], cIds[1]), JSON.stringify(tr.log.rolled));
+  /* 6. a trip in progress: the link stands beside the live button, and an arrival's Save also ticks the stop */
+  await page.evaluate(() => { const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: { [RT.stops[1].id]: "2026-11-28T12:57" } }; t.status = "live"; save(state); refreshStatus(); renderTripStops(); });
+  w = await wantLinks(); got = await addLinks();
+  ok("Carmel in progress, fixture: not finished, its days are not in the future", !w.fin && w.want.length > 0, JSON.stringify(w));
+  eq("in progress: a link for every missing time whose day has come", key(got), key(w.want));
+  ok("…the leg's link has no prefix and stands beside its Leave button", got.some(x => x.stop === cLast && x.l === "" && x.beside === "Leave Carmel"), JSON.stringify(got));
+  await oneCard(cLast, "addtime-in-progress");
+  ok("the unticked stop's arrival link is there", await tapLink(cIds[1], "Arrived"));
+  ok("…and saves 16:05", await setStamp(cIds[1], "16:05"));
+  tr = await storedTrip();
+  ok("an arrival's Save on a stop that was never ticked stores the own-day time and ticks the stop", String(tr.log.arrivedAt[cIds[1]]).slice(11) === "16:05" && await headerHolds(tr.log.arrivedAt[cIds[1]], cIds[1]) && tr.log.arrived[cIds[1]] === true, JSON.stringify([tr.log.arrivedAt, tr.log.arrived]));
+  ok("the leg's link beside Leave Carmel is there", await tapLink(cLast, ""));
+  ok("…and saves 15:11", await setStamp(cLast, "15:11"));
+  tr = await storedTrip(); sc = await stopCards();
+  ok("in progress: the leg's Save stores the own-day time and the button gives way to the chip", String(tr.log.rolled[cLast]) === "2026-11-30T15:11" && sc[sc.length - 1].stamps.indexOf("Left Carmel 3:11 PM") === 0 && !/Leave/.test(sc[sc.length - 1].stamps), JSON.stringify([tr.log.rolled, sc[sc.length - 1].stamps]));
+  ok("the last stop's arrival link is there", await tapLink(cLast, "Arrived"));
+  ok("…and saves 18:20", await setStamp(cLast, "18:20"));
+  tr = await storedTrip();
+  eq("adding the last stop's arrival finishes the trip: arrived, its own-day time, stored status done", [tr.log.arrived[cLast], tr.log.arrivedAt[cLast], tr.status].join(" "), "true 2026-11-30T18:20 done");
+  /* 7. the calendar rule on a trip that is not finished: no link before a leg's day; a status that follows the first time */
+  const fx = (depart, status) => { const st = seed(); st.trips["t-fixture"] = { ...FIXTURE, departDate: depart, status, log: { arrived: {}, arrivedAt: {}, rolled: {} } }; return st; };
+  await bootWith(fx("2099-01-05", "planning"), "t-fixture");
+  await page.waitForSelector("#page-trip.active");
+  eq("a trip whose days are all in the future draws its buttons and no Add time link", [(await addLinks()).length, await page.evaluate(() => document.querySelectorAll("#page-trip .tripstop .rollrow > button.btn").length) > 0].join(" "), "0 true");
+  const todayS = await page.evaluate(() => ymd(new Date()));
+  await bootWith(fx(todayS, "planning"), "t-fixture");
+  await page.waitForSelector("#page-trip.active");
+  w = await wantLinks(); got = await addLinks();
+  ok("a trip that leaves today, fixture: its second day is tomorrow", await page.evaluate(() => RT.OFF[RT.stops.length - 1] > 0));
+  eq("a trip that leaves today offers links for today's leg and arrival only", key(got), key(w.want));
+  ok("…and none on tomorrow's card", got.length > 0 && !got.some(x => x.stop === "s-kc"), JSON.stringify(got));
+  await bootWith(fx("2026-09-07", "planning"), "t-fixture");
+  await page.waitForSelector("#page-trip.active");
+  ok("a planning trip's first-leg link is there, beside Rolling", (await addLinks()).some(x => x.stop === "s-chi" && x.l === "" && x.beside === "Rolling") && await tapLink("s-chi", ""));
+  ok("…and saves 08:00", await setStamp("s-chi", "08:00"));
+  tr = await storedTrip();
+  eq("a leg time added to a planning trip is stored on its own day and the stored status becomes live", [tr.log.rolled["s-stl"], tr.status].join(" "), "2026-09-07T08:00 live");
+  ok("no console errors on Add time", errors.length === 0, errors.join(" | "));
   });
 
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
@@ -2462,7 +2611,7 @@ const run = async () => {
   }, over);
   const homeLeg = () => page.evaluate(() => {
     const t = T(), d1 = dayStats(1), d3 = dayStats(3), ts = tripStats();
-    const cards = [...document.querySelectorAll("#page-trip .tripstop")].map(c => [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join("+")).join(" ; ");
+    const cards = [...document.querySelectorAll("#page-trip .tripstop")].map(c => [...c.querySelectorAll(".rollrow > :not(.addtime)")].map(e => e.textContent.trim()).join("+")).join(" ; ");
     const row = document.querySelector("#chgRow .chgh").innerText.replace(/\s+/g, " ").trim();
     document.getElementById("nav-spend").click();
     const dayTotal = d => +t.spend.entries.filter(e => e.day === d && !e.planned).reduce((a, e) => a + e.amount, 0).toFixed(2);
@@ -2780,7 +2929,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   section("(s) footer", async () => {
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v26 · build 2026-12-12");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v27 · build 2026-12-12");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
   });
 

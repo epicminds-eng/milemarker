@@ -1,34 +1,33 @@
 # Mile Marker — handoff
 
 ## Status
-v26 · Dec 12 · one commit on 29b97e1 (hash: `git log -1`), local Mac session, run from a BOARD-REVIEWED prompt (board of Dec 12). Test-only: the test runner changed; the app changed by its footer line and nothing else. Earlier: v8 `a3bb833` … v24 `66c6a61`, v25 `29b97e1` (`git log`). index.html 3,210 lines. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`).
+v27 · Dec 12 · one commit on 2ded3c7 (hash: `git log -1`), local Mac session. First of five builds run as one batch from the board of Dec 12 (five BOARD-REVIEWED prompts; Chad's order: build all, one push at the end, he checks them together). Not pushed yet. State in localStorage `mileMarker_v1` (+ `mileMarkerActive`, `mileMarkerSync`).
 
-## Built (this session)
-- tests/smoke.mjs: every block that prints a heading is a section. `section(heading, fn)` registers it; `runSections()` runs them all in file order from one awaited loop (smoke.mjs :236–:252, called at :2805), so none can be left out or left un-awaited.
-- A throw fails its own section by name ("FAIL <heading> threw — <error>; the rest of it did not run", stack under it, on stdout) and the rest still run. Then only the viewport (390) and the dialog answer (dismiss) are put back.
-- An un-awaited rejection is recorded as one failure and the run goes on. The tail always runs. A red run prints a "threw:" line above the summary; the last line keeps its shape and the exit code is non-zero.
-- Helpers that more than one section calls live in setup (noTilde, onDay, lsState, bootWith, stopCards, storedTrip, tapIn, setStamp, legPlacement); each needs only `page`. Four values one section sets and a later one reads are declared in setup and assigned where they always were. Section bodies kept their indent; no check was renamed, added or removed.
-- Verified: `npm test` and `TZ=Pacific/Auckland npm test` (last lines in the session report); in each zone the whole output is byte-identical to the run before the change. The SF pin passes with no re-pin. Footer looked at in one shot at 390 and one at 1194.
-- Proof, on scratch copies of the committed files plus one line each: a throw mid-(v), a throw inside a 1194 loop, a rejected wait in (g), and a throw in the SF pin block. Each named its own section, every heading still printed in order, no check failed outside the planted section, and the run exited non-zero. An un-awaited rejection was recorded the same way. The repo file never carried a plant.
+## Built (v27, Add time)
+- A leg or an arrival with no stored time offers a quiet "Add time" link (`.addtime`, text weight, no pill). Its own text is always "Add time"; the grey prefix (Rolled, Left <stop>, Arrived) is drawn by CSS from `data-l`.
+- It opens the time editor empty, with Save and Cancel and no Clear. Nothing is written on the tap, on Cancel, or on a Save with no time.
+- Save writes `<own day>T<hh:mm>`: the day in the header of the card of the stop the leg reaches (for an arrival, that stop's card), never the clock's date. A leg writes `log.rolled[<stop reached>]`; an arrival writes `log.arrivedAt[id]` and ticks the stop. Both refresh the stored status.
+- A finished trip offers the link for every missing time (it still draws no Rolling or Leave). A trip that is not finished offers it beside the live button, and only once that leg's or stop's day is today or earlier (`addDay` in `renderTripStops`, `addLink` in `stampRow`).
+- Tests: section (af); the stamp helpers in setup leave the link out of their lists. One v25 check retired by ruling (the Start card's closing air: that card now ends on its Add time row).
+- SF pin, re-pinned by ruling: the two Trip parts only. Before the re-pin the Trip text with every "Add time" line deleted was byte-identical to v26's, and the number deleted (11) was the number of missing times in the stored trip.
+- Verified: `npm test` and `TZ=Pacific/Auckland npm test` green; six mutations red by name on scratch copies; shots at 390 and 1194 looked at (SF cards, the open editor, a Carmel in progress).
 
 ## Rough
-- After a throw, a section that leans on what the one before left behind may fail too (Chad's decision, Dec 12). Sections that do not start from their own boot: (c) (e) (g) (h) (q) (w) (y) (z) (ab) (ac) (s).
-- A dead page still costs each later wait its full 30 s timeout; the fixture-generator call has no timeout; a throw in setup or in the tail still ends the run (it says so by name and prints the last line).
-- The footer check is a literal string until the version-constant build.
-- From v25: a finished trip has no way to add a leg time (next build); the final leg's button goes the moment the last stop is arrived; un-ticking the last Arrived removes that stop's arrival time and the pill still reads Done; Wheels up is still editable on a finished trip.
-- Carried: the "Sun Lakes" map label overlaps the "AZ" state label (fix rides the map work, `placeLabels` :952); the sync copy keeps older label text until the next ordinary save; `templates.base` is empty; chg-022's leg follows from where the pin sits; the Left row's air is an inline style (:1378); the chip's aria-label says "tap to edit"; no trip can be deleted in the app.
-- Unverified on device: Chad's stored trips on v25 and later; the chip editor on the phone; the usual iPhone items (mail, double-tap, zoom, install, share). Headless Chromium only.
+- A late tick of Arrived still stamps today's date; the chip's editor changes only the clock. Add time is the way to get the right day, and it only shows while no time is stored.
+- Times entered out of order can make a day's driving figures read oddly.
+- A finished trip's times can be changed but not removed (v25).
+- From v26: after a throw, a test section that leans on the one before may fail too; the footer check is a literal until the version-constant build.
+- Carried: the "Sun Lakes" map label overlaps "AZ"; the sync copy keeps older label text until the next ordinary save; `templates.base` is empty; the Left row's air is an inline style; the chip's aria-label says "tap to edit"; no trip can be deleted in the app; Wheels up is editable on a finished trip.
+- Unverified on device: everything since v25 (Chad checks the batch at the end); the usual iPhone items (mail, double-tap, zoom, install, share). Headless Chromium only.
 
 ## Where things live
-- App: tripFinished :769, renderTripStops :1337, stampRow :1408, seed revision :2366, seedStops :2562, mergeRemote :2230, retitlePack :2989, footer :617.
-- Tests: `npm test`, `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. Runner :236, SF pin :172, (v) :1711, (ae) :1854, (ac) :2549, (ad) :2705. Cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`.
+- App: tripFinished, renderTripStops (addDay), stampRow (chip, addLink), `.addtime` CSS, footer `#appVer`.
+- Tests: `npm test`, `TZ=Pacific/Auckland npm test`, `SHOTS=1 npm test`. Runner and shared helpers in setup; SF pin near the top; sections (v), (ae), (af). Cloud box: `mkdir -p node_modules && ln -s /opt/node22/lib/node_modules/playwright node_modules/playwright`.
 
-## Next (board, Dec 12; one build and one board pass each; only the next build is numbered)
-- Add time (v27). Chad, Dec 12: both legs and arrivals, and it works before the trip is finished. The editor is dated to that leg's or stop's own day and writes only on Save. Never a one-tap stamp. His Nov 28 words: "If I forget to say I arrived I need to be able to add the time late." If that is too much for one verified build, the board splits it and says which half ships first. Its board pass also rules what the SF pin guards, since the Trip text moves again.
-- Then: a bottom bar on the launch page with Trips and Info (Sync and App data move to Info; the restore link stays on Trips) · Stats page, all trips combined, the bar's third item · the trip card's end date, display only · version constant + header stamp on the launch header, the Trip sub line and Info · lifetime and its map on Stats, with the stop-label rule · Ideas waits for Chad to say what it holds.
-- The Stats page replaces the "All trips" card; Info replaces the Settings row. Stats row: counts the SF move; miles · days · sessions · charging $, with kWh and total spend on a line under. Header stamp: the SF pin must ignore it.
-- For the bar's board pass: a cold start reopens the last trip, not the launch page; page switching assumes one top-level page; the launch page's scroll and toast offsets assume no bar.
-- Lifetime: the frozen 262 rows with the end date on the label; the automatic feed never writes into the public page; later sessions arrive through private sync. Feed source not decided.
-- Then the trip side of sf-move piece by piece (strip, progress card, Up next, five-segment control, rail, map work). No Move or Sort.
+## Next (this batch, then later)
+- This batch, in order: a bottom bar on the launch page with Trips and Info (Sync and App data move to Info; the restore link stays on Trips) · Stats page, all trips combined, the bar's third item · the trip card's end date · version constant + header stamp. Then one push.
+- Later, each with its own board pass: lifetime and its map on Stats, with the stop-label rule · Ideas (waits for Chad) · the trip side of sf-move piece by piece. No Move or Sort.
+- Stats row: counts the SF move; miles · days · sessions · charging $, with kWh and total spend on a line under.
+- Lifetime: the frozen 262 rows with the end date on the label; the automatic feed never writes into the public page. Feed source not decided.
 - Sync: Chad's phone reads Not connected (Dec 12); other devices not reported.
-- Next seeded trip: adoption also checks the departure date (board Dec 11, rule only, no code).
+- Next seeded trip: adoption also checks the departure date (rule only, no code).

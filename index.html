@@ -231,6 +231,9 @@
   .stampEd{display:inline-flex;gap:6px;align-items:center;}
   .stampEd input{font-family:inherit;font-size:15px;padding:6px 9px;border:1px solid var(--sep);border-radius:10px;background:var(--cell);color:var(--label);}
   .stampEd .btn{font-size:13px;padding:7px 10px;}
+  /* Add time (v27): text weight, no fill, no pill, so it never reads as a stored time or a one-tap stamp */
+  .addtime{font-family:inherit;font-size:13px;font-weight:600;color:var(--blue);background:none;border:0;padding:var(--s2) 0;cursor:pointer;}
+  .addtime[data-l]::before{content:attr(data-l) " · ";color:var(--secondary);}
   /* Stats section — design/sf-move-stats-dashboard-mockup.html, scoped under .stx (mockup palette kept literal) */
   .stx{--sx-ink:#111214;--sx-mute:#6B7280;--sx-faint:#9CA3AF;--sx-line:#E9EBEF;--sx-soft:#F3F4F7;--sx-acc:#2F6BFF;--sx-red:#E82127;color:var(--sx-ink);}
   .stx .top{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin:6px 0 16px;}
@@ -614,7 +617,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v26 · build 2026-12-12</div>
+  <div class="appver" id="appVer">Mile Marker v27 · build 2026-12-12</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -1340,7 +1343,11 @@
       wrap.appendChild(el("div","card","<div class=\"empty\">No stops on this trip yet. The Stops sheet arrives in Build 4.</div>"));
       renderStats();return;
     }
-    var fin=tripFinished(t);
+    var fin=tripFinished(t),todayS=ymd(new Date());
+    /* Add time (v27): the own day of the leg that REACHES stop k, and of the arrival at stop k, is the day in
+       that stop's card header. A finished trip offers the link for every missing time; a trip that is not
+       finished only once that day is today or earlier. Returns the day as YYYY-MM-DD, or null for no link. */
+    var addDay=function(k){var d=ymd(addDays(departDate(),RT.OFF[k]||0));return (fin||d<=todayS)?d:null;};
     RT.stops.forEach(function(s,i){
       var arr=!!t.log.arrived[s.id];
       var dt=addDays(departDate(),RT.OFF[i]||0);
@@ -1369,12 +1376,13 @@
          and has nothing to arrive at. Every later leg draws on the card of the stop it REACHES, above
          that card's Arrived row. Placement is by leg position, never by a stamp's date. Display only —
          the stamps stay keyed as they were.
-         A finished trip (v25) draws a leg only when it has a stored time: no Rolling, no Leave. The row is
-         skipped, never appended empty. A trip that is not finished draws every leg. */
+         A finished trip (v25) draws no Rolling and no Leave: a leg there is its stored time, or the
+         "Add time" link (v27). A trip that is not finished draws every leg's button, with the link beside it
+         once that leg's own day has come. */
       var nx=RT.stops[i+1]||null;
-      if(i===0&&nx&&(!fin||t.log.rolled[nx.id]))card.appendChild(stampRow(null,nx));
-      if(i>1&&(!fin||t.log.rolled[s.id])){
-        var lr=stampRow(null,s,RT.stops[i-1]);
+      if(i===0&&nx)card.appendChild(stampRow(null,nx,null,addDay(1)));
+      if(i>1){
+        var lr=stampRow(null,s,RT.stops[i-1],addDay(i));
         lr.style.padding="var(--s2) var(--s4) 0";   /* air above from the scale; the Arrived row below brings its own */
         card.appendChild(lr);
       }
@@ -1389,7 +1397,7 @@
         row.addEventListener("click",tog);
         row.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();tog();}});
         card.appendChild(row);
-        var sr=stampRow(s,null);   /* this stop's Arrived time, under the header's arrival day */
+        var sr=stampRow(s,null,null,addDay(i));   /* this stop's Arrived time (or its Add time link), under the header's arrival day */
         if(sr.childNodes.length)card.appendChild(sr);
       }
       var btns=[];
@@ -1404,10 +1412,29 @@
   /* One row of stamps. here: the Arrived time of the stop the card shows. next: the leg that REACHES
      next, stored as it always was under the stop it reaches (log.rolled[next.id]). On the start card
      that leg reads Rolling / Rolled. With from (the stop the leg leaves) it reads "Leave <from>" until
-     tapped, then "Left <from> <time>", and is drawn on next's own card. */
-  function stampRow(here,next,from){
+     tapped, then "Left <from> <time>", and is drawn on next's own card.
+     day (v27): when given, a missing time offers the quiet "Add time" link. It opens the time editor empty and
+     writes <day>T<hh:mm> only on Save: never the clock's date, never on the tap. */
+  function stampRow(here,next,from,day){
     var t=T(),r=el("div","rollrow"),ro=next?t.log.rolled[next.id]:null,ar=here?t.log.arrivedAt[here.id]:null;
-    var left=from?(from.short||from.name||""):"";
+    var left=from?(from.short||from.name||""):"",fin=tripFinished(t);
+    function addLink(label,prefixed,key,s,arrival){
+      var b=el("button","addtime","Add time");b.type="button";
+      if(prefixed)b.setAttribute("data-l",label);   /* the grey prefix is drawn by CSS, so the link's own text is always "Add time" */
+      b.setAttribute("aria-label","Add "+label+" time");
+      b.addEventListener("click",function(){
+        var ed=el("span","stampEd",'<input type="time"><button class="btn go" type="button">Save</button><button class="btn" type="button">Cancel</button>');
+        var inp=ed.querySelector("input");inp.setAttribute("aria-label",label+" time");b.replaceWith(ed);inp.focus();
+        ed.querySelector(".go").addEventListener("click",function(){
+          if(!/^\d\d:\d\d$/.test(inp.value))return;
+          t.log[key][s.id]=day+"T"+inp.value;
+          if(arrival)t.log.arrived[s.id]=true;   /* a time for a stop that was never ticked also ticks it */
+          save(state);refreshStatus();renderTripStops();if(arrival)updateTripMap();
+        });
+        ed.querySelectorAll(".btn")[1].addEventListener("click",function(){renderTripStops();});
+      });
+      return b;
+    }
     function chip(label,iso,key,s){
       var d=parseLocalISO(iso),b=el("button","chipbtn",esc(label)+" "+(d?esc(fmtTime(d)):"?"));b.type="button";b.setAttribute("aria-label",label+" time, tap to edit");
       b.addEventListener("click",function(){
@@ -1421,9 +1448,13 @@
       return b;
     }
     if(ar)r.appendChild(chip("Arrived",ar,"arrivedAt",here));
+    else if(here&&day)r.appendChild(addLink("Arrived",true,"arrivedAt",here,true));
     if(next){
       if(ro)r.appendChild(chip(from?"Left "+left:"Rolled",ro,"rolled",next));
-      else{var rb=el("button","btn",from?esc("Leave "+left):"Rolling");rb.type="button";rb.addEventListener("click",function(){t.log.rolled[next.id]=localISO(new Date());save(state);refreshStatus();renderTripStops();});r.appendChild(rb);}
+      else{
+        if(!fin){var rb=el("button","btn",from?esc("Leave "+left):"Rolling");rb.type="button";rb.addEventListener("click",function(){t.log.rolled[next.id]=localISO(new Date());save(state);refreshStatus();renderTripStops();});r.appendChild(rb);}
+        if(day)r.appendChild(addLink(from?"Left "+left:"Rolled",fin,"rolled",next,false));   /* beside a live button the button already names the leg */
+      }
     }
     return r;
   }
