@@ -447,9 +447,9 @@
   .sheet .err{font-size:13px;font-weight:600;color:var(--red);min-height:var(--s4);}
   /* tab bar: back chevron to Trips; with no active trip there is no tab bar at all */
   nav button.back svg{stroke-width:2;}
-  body.listview nav{display:none;}
-  body.listview #scroll{bottom:0;}
-  body.listview .toast{bottom:calc(env(safe-area-inset-bottom) + var(--s4));}   /* no tab bar on the Trips list: the toast sits on the bottom edge */
+  /* one bar, two sets of items (v28): the list pages show Trips and Info, a trip shows its own four */
+  body.listview nav .trip-item{display:none;}
+  body:not(.listview) nav .list-item{display:none;}
 </style>
 </head>
 <body class="listview">
@@ -466,6 +466,15 @@
     <div class="trips" id="tripsList"></div>
     <p class="restore" id="restoreRow" hidden><a href="#" id="restoreSF">Restore the SF trip</a></p>
     <button class="newtrip" id="newTripBtn" type="button">+ New trip</button>
+  </div>
+
+  <!-- ================= INFO (a list page, beside Trips) ================= -->
+  <div class="page" id="page-info">
+    <div class="sign">
+      <div class="route">Mile Marker</div>
+      <h1>Info</h1>
+      <div class="sub" id="infoSub">Sync and app data</div>
+    </div>
     <div class="card sync" id="syncCard">
       <div class="sec-head" style="cursor:default"><span class="t">Sync</span><span class="m" id="syncDeviceBadge"></span></div>
       <div class="sec-note">Secret GitHub Gist as the store. The ID and token live only on this device (localStorage, never in the app or the repo). Dormant until the sync build — nothing is pushed until a Gist is connected here.</div>
@@ -617,17 +626,19 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v27 · build 2026-12-12</div>
+  <div class="appver" id="appVer">Mile Marker v28 · build 2026-12-12</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
 </div>
 
 <nav>
-  <button id="nav-back" class="back" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Trips</button>
-  <button id="nav-trip" class="active" type="button"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Trip</button>
-  <button id="nav-pack" type="button"><svg viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.3 7.3L12 12l8.7-4.7"/><path d="M12 22V12"/></svg>Pack</button>
-  <button id="nav-spend" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M14.8 9.6c0-1.3-1.2-2.1-2.8-2.1s-2.8.8-2.8 2c0 2.6 5.6 1.4 5.6 4.1 0 1.3-1.2 2.1-2.8 2.1s-2.8-.8-2.8-2.1"/></svg>Spend</button>
+  <button id="nav-trips" class="list-item active" type="button"><svg viewBox="0 0 24 24"><path d="M5 4h11l3.5 4.5L16 13H5z"/><path d="M12 13v8"/><path d="M9 21h6"/></svg>Trips</button>
+  <button id="nav-info" class="list-item" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6v.01"/></svg>Info</button>
+  <button id="nav-back" class="back trip-item" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Trips</button>
+  <button id="nav-trip" class="trip-item active" type="button"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Trip</button>
+  <button id="nav-pack" class="trip-item" type="button"><svg viewBox="0 0 24 24"><path d="M21 16V8l-9-5-9 5v8l9 5 9-5z"/><path d="M3.3 7.3L12 12l8.7-4.7"/><path d="M12 22V12"/></svg>Pack</button>
+  <button id="nav-spend" class="trip-item" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M14.8 9.6c0-1.3-1.2-2.1-2.8-2.1s-2.8.8-2.8 2c0 2.6 5.6 1.4 5.6 4.1 0 1.3-1.2 2.1-2.8 2.1s-2.8-.8-2.8-2.1"/></svg>Spend</button>
 </nav>
 
 <script>
@@ -3163,27 +3174,34 @@
 
   /* ---------- screens + tabs ---------- */
   var pages=["trip","pack","spend"];
+  var listPages=["trips","info"];   /* the top-level pages the list bar switches between; a new one is added here and nowhere else */
   var scrollEl=$("scroll"),scrollPos={},curPage="trip";
   function activate(p){
     pages.forEach(function(q){
       $("nav-"+q).classList.toggle("active",q===p);
       $("page-"+q).classList.toggle("active",q===p);
     });
-    $("page-trips").classList.remove("active");
+    listPages.forEach(function(q){$("page-"+q).classList.remove("active");});
   }
-  function showTrips(){
-    if(curPage&&curPage!=="trips")scrollPos[curPage]=scrollEl.scrollTop;
+  /* show ONE list page and nothing else: every trip page and every other list page is cleared */
+  function showList(name){
+    if(listPages.indexOf(name)<0)name="trips";
+    if(curPage)scrollPos[curPage]=scrollEl.scrollTop;
     if(curPage==="trip")resetMapZoom(false);
     document.body.classList.add("listview");
     pages.forEach(function(q){$("page-"+q).classList.remove("active");});
-    $("page-trips").classList.add("active");
-    curPage="trips";
-    renderTrips();refreshRestore();
-    scrollEl.scrollTop=scrollPos.trips||0;
+    listPages.forEach(function(q){
+      $("page-"+q).classList.toggle("active",q===name);
+      $("nav-"+q).classList.toggle("active",q===name);
+    });
+    curPage=name;
+    if(name==="trips"){renderTrips();refreshRestore();}
+    scrollEl.scrollTop=scrollPos[name]||0;
   }
+  function showTrips(){showList("trips");}
   function openTrip(id){
     if(!state.trips[id])return;
-    if(curPage==="trips")scrollPos.trips=scrollEl.scrollTop;
+    if(listPages.indexOf(curPage)>=0)scrollPos[curPage]=scrollEl.scrollTop;
     setActive(id);
     document.body.classList.remove("listview");
     activate("trip");curPage="trip";
@@ -3192,6 +3210,7 @@
     scrollEl.scrollTop=0;
   }
   $("nav-back").addEventListener("click",showTrips);
+  listPages.forEach(function(q){$("nav-"+q).addEventListener("click",function(){showList(q);});});
   pages.forEach(function(p){
     $("nav-"+p).addEventListener("click",function(){
       if(!T())return;

@@ -231,6 +231,16 @@ const run = async () => {
   let dialogAction = "dismiss";
   page.on("dialog", async d => { dialogs.push(d.message()); await (dialogAction === "accept" ? d.accept() : d.dismiss()); });
 
+  /* v28: Sync and App data live on Info. toInfo() gets there from wherever the app is; toTrips() gets back to the trip list. */
+  const toInfo = async () => {
+    await page.evaluate(() => { if (!document.body.classList.contains("listview")) document.getElementById("nav-back").click(); document.getElementById("nav-info").click(); });
+    await page.waitForSelector("#page-info.active");
+  };
+  const toTrips = async () => {
+    await page.evaluate(() => { if (!document.body.classList.contains("listview")) document.getElementById("nav-back").click(); else document.getElementById("nav-trips").click(); });
+    await page.waitForSelector("#page-trips.active");
+  };
+
   /* ---- the runner (v26) ----
      Every block that prints a heading is a section. section() only registers it; runSections() below runs them
      all, in file order, from ONE awaited loop, so none can be left out or left un-awaited. A throw fails its own
@@ -324,7 +334,7 @@ const run = async () => {
       startArrived: startCard ? startCard.querySelectorAll(".check").length + [...startCard.querySelectorAll(".rollrow > *")].filter(e => /^Arrived\b/.test(e.textContent.trim())).length : -1 };
   });
 
-  /* ---- (a) fresh load: Trips empty state, no tab bar ---- */
+  /* ---- (a) fresh load: Trips empty state, under the list's own bar (v28 retired "tab bar hidden" by ruling) ---- */
   section("(a) fresh load", async () => {
   await page.goto(APP);
   await page.waitForSelector("#page-trip.active, #page-trips.active");
@@ -335,7 +345,7 @@ const run = async () => {
   await page.waitForSelector("#page-trips.active");
   ok("empty state shown", await page.locator(".tripsempty").isVisible());
   ok("empty state wording", (await page.locator(".tripsempty").innerText()).includes("No trips yet"));
-  ok("tab bar hidden", !(await page.locator("nav").isVisible()));
+  eq("the list's bar shows Trips and Info and none of a trip's items", await page.evaluate(() => [...document.querySelectorAll("nav button")].filter(b => b.getClientRects().length > 0).map(b => b.textContent.trim()).join(",")), "Trips,Info");
   ok("+ New trip button present", await page.locator("#newTripBtn").isVisible());
   eq("no trip cards", await page.locator(".trcard").count(), 0);
   ok("no console errors on empty load", errors.length === 0, errors.join(" | "));
@@ -572,6 +582,7 @@ const run = async () => {
     new RegExp(`${sf.total.toLocaleString()} mi · 6 days · \\$`).test(sfCard), sfCard);
   ok("no console errors on the seeded SF trip", errors.length === 0, errors.join(" | "));
   await shot(page, "05-trips-sf.png");
+  await toTrips();
   await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.waitForTimeout(500);
@@ -609,6 +620,7 @@ const run = async () => {
       { id: "inj-p4", amount: 20, cat: "kane", note: "Pet fee · Sun Lakes (planned)", day: 4, stopId: "moms", ts: 1, planned: true, billsLater: false });
     save(state);
   });
+  await toInfo();
   await page.locator("#dataPaste").fill(sfExport);
   dialogs.length = 0;
   await page.locator("#dataImport").click();
@@ -701,6 +713,7 @@ const run = async () => {
   eq("no planned row survives on a day that has an actual of the same kind", stale.bad.join(","), "");
   ok("a planned pet fee on a day with no real one is left alone", stale.plannedKane.includes("inj-p4@4"), JSON.stringify(stale.plannedKane));
 
+  await toTrips();
   await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   const after = await page.evaluate(() => ({ pos: routePos(), cumAmarillo: RT.CUM[2] }));
@@ -710,6 +723,7 @@ const run = async () => {
 
   /* second paste changes no leaf */
   const before2 = await page.evaluate(() => JSON.stringify(state.trips["sf-2026"]));
+  await toInfo();
   await page.locator("#dataPaste").fill(sfExport);
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
@@ -719,6 +733,7 @@ const run = async () => {
 
   /* ---- (g) cont. — same-id replace carries the close-out, and the seed-row dismissal rule ---- */
   const pasteJSON = async obj => {
+    await toInfo();
     await page.locator("#dataPaste").fill(JSON.stringify(obj));
     await page.locator("#dataImport").click();
     await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
@@ -769,6 +784,7 @@ const run = async () => {
   ok("the Water row stays under its original id at 18.72",
     keep(handRow.id) && keep(handRow.id).note === "Water" && keep(handRow.id).amount === 18.72, JSON.stringify(keep(handRow.id)));
   /* the kept seed rows render as ordinary actuals — no planned tag, the amount shown plain */
+  await toTrips();
   await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.locator("#nav-spend").click();
@@ -808,6 +824,7 @@ const run = async () => {
     Object.keys(parsed).join(","));
   /* rename the trip inside the export, paste it back, confirm the replace */
   parsed.trips["sf-2026"].name = "Round Trip";
+  await toInfo();
   await page.locator("#dataPaste").fill(JSON.stringify(parsed));
   dialogs.length = 0; dialogAction = "accept";
   await page.locator("#dataImport").click();
@@ -818,12 +835,14 @@ const run = async () => {
   /* a cancelled confirm leaves the store alone */
   await page.evaluate(() => { if (!document.body.classList.contains("listview")) document.getElementById("nav-back").click(); });
   await page.waitForSelector("#page-trips.active");
+  await toInfo();
   await page.locator("#dataPaste").fill(JSON.stringify({ trips: {}, meta: { touched: {}, stamped: true } }));
   dialogAction = "dismiss";
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /cancelled/.test(document.getElementById("dataStatus").textContent));
   eq("cancelling the confirm keeps the trips", await page.evaluate(() => Object.keys(state.trips).join(",")), "sf-2026,carmel-2026");
   /* junk is refused */
+  await toInfo();
   await page.locator("#dataPaste").fill("not json at all");
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /not JSON/.test(document.getElementById("dataStatus").textContent));
@@ -902,6 +921,7 @@ const run = async () => {
   const withDisp = JSON.parse(sfExport);
   const removedId = Object.keys(withDisp.removed || {})[0];
   withDisp.disp[removedId] = "car";
+  await toInfo();
   await page.locator("#dataPaste").fill(JSON.stringify(withDisp));
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
@@ -910,6 +930,7 @@ const run = async () => {
   const wantCar = Object.keys(dispExpect).filter(k => dispExpect[k] === "car").length;
   const wantShip = Object.keys(dispExpect).filter(k => dispExpect[k] === "ship").length;
   const sellIds = Object.keys(dispExpect).filter(k => ["sell", "leave"].includes(dispExpect[k]));
+  await toTrips();
   await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.locator("#nav-pack").click();
@@ -972,10 +993,12 @@ const run = async () => {
     await page.waitForSelector("#basicsSheet");
     await noTilde(`${w} New trip sheet`);
     await page.locator("#btCancel").click();
+    await toInfo();
     await page.locator("#dataExport").click();
     await page.waitForSelector(".modal-back");
     await noTilde(`${w} App data export`);
     await page.locator(".modal-back #dmDone").click();
+    await toTrips();
     await sfCardLoc().click();
     await page.waitForSelector("#page-trip.active");
     await page.waitForTimeout(600);
@@ -1218,9 +1241,11 @@ const run = async () => {
       spend: { seededV1: false, entries: [] } };
     await page.locator("#nav-back").click();
     await page.waitForSelector("#page-trips.active");
+    await toInfo();
     await page.locator("#dataPaste").fill(JSON.stringify(TAPPED));
     await page.locator("#dataImport").click();
     await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
+    await toTrips();
     await sfCardLoc().click();
     await page.waitForSelector("#page-trip.active");
     const t6 = await page.evaluate(() => { const r = dayStats(RT.DAYS), r3 = dayStats(3);
@@ -1288,9 +1313,11 @@ const run = async () => {
   await page.waitForSelector("#page-trip.active");
   await page.locator("#nav-back").click();
   await page.waitForSelector("#page-trips.active");
+  await toInfo();
   await page.locator("#dataPaste").fill(sfExport);
   await page.locator("#dataImport").click();
   await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
+  await toTrips();
   await sfCardLoc().click();
   await page.waitForSelector("#page-trip.active");
   await page.waitForTimeout(2800);   /* the import toast carries no percent, but let it clear before reading the page */
@@ -1345,6 +1372,7 @@ const run = async () => {
     await page.locator("#nav-back").click();
     await page.waitForSelector("#page-trips.active");
     ok(`${w} Trips: no "126%" anywhere`, !(await page.evaluate(() => document.body.innerText)).includes("126%"));
+    await toTrips();
     await sfCardLoc().click();
     await page.waitForSelector("#page-trip.active");
     await page.waitForTimeout(200);
@@ -2107,6 +2135,84 @@ const run = async () => {
   tr = await storedTrip();
   eq("a leg time added to a planning trip is stored on its own day and the stored status becomes live", [tr.log.rolled["s-stl"], tr.status].join(" "), "2026-09-07T08:00 live");
   ok("no console errors on Add time", errors.length === 0, errors.join(" | "));
+  });
+
+  /* ---- (ag) the list bar: Trips and Info (v28) ----
+     Board ruling, Dec 12 2026: the launch level has a bottom bar with Trips and Info. Sync and App data live on
+     Info; the restore link stays on Trips; inside a trip the bar shows the trip's own four items. One list page
+     is shown at a time and nothing else. */
+  section("(ag) the list bar: Trips and Info", async () => {
+  errors.length = 0;
+  const shown = el => el.getClientRects().length > 0;
+  const surface = () => page.evaluate(() => {
+    const vis = e => e.getClientRects().length > 0, nav = document.querySelector("nav").getBoundingClientRect();
+    const active = [...document.querySelectorAll(".page.active")], sc = document.getElementById("scroll");
+    sc.scrollTop = 1e6;
+    const foot = document.getElementById("appVer").getBoundingClientRect();
+    const out = { pages: active.filter(vis).map(p => p.id).join(","), activeCount: active.length,
+      bar: [...document.querySelectorAll("nav button")].filter(vis).map(b => b.textContent.trim()).join(","),
+      on: [...document.querySelectorAll("nav button.active")].filter(vis).map(b => b.id).join(","),
+      clears: foot.bottom <= nav.top + 0.5, noHScroll: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
+    sc.scrollTop = 0; return out;
+  });
+  const stored = () => page.evaluate(() => JSON.stringify([localStorage.getItem("mileMarker_v1"), localStorage.getItem("mileMarkerActive")]));
+  const tap = id => page.evaluate(id => document.getElementById(id).click(), id);
+  /* a cold start with an active trip: the trip, and the trip's own bar */
+  await bootWith(null, null);
+  await page.waitForSelector("#page-trip.active");
+  let sf = await surface();
+  eq("a cold start with an active trip shows the trip page alone, under the trip's four items", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trip / 1 / Trips,Trip,Pack,Spend / nav-trip");
+  const before = await stored();
+  /* back to the list: Trips, with the two list items */
+  await tap("nav-back");
+  sf = await surface();
+  eq("back from a trip lands on Trips alone, under Trips and Info, with Trips lit", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trips / 1 / Trips,Info / nav-trips");
+  ok("…the end of the Trips page clears the bar, with no horizontal scroll", sf.clears && sf.noHScroll, JSON.stringify(sf));
+  eq("the Trips page holds the trip list, the restore row and New trip, and neither card", await page.evaluate(() => ["tripsList", "restoreRow", "newTripBtn", "syncCard", "dataCard"].map(id => document.querySelector("#page-trips #" + id) ? 1 : 0).join("")), "11100");
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-19-bar-trips.png`); await noTilde(`${w} Trips with the bar`);
+    ok(`${w} Trips: one page, the bar's two items, no horizontal scroll`, await page.evaluate(() => document.querySelectorAll(".page.active").length === 1 && document.documentElement.scrollWidth <= document.documentElement.clientWidth)); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* Info */
+  await tap("nav-info");
+  sf = await surface();
+  eq("Info shows alone, with Info lit", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-info / 1 / Trips,Info / nav-info");
+  ok("…the end of the Info page clears the bar, with no horizontal scroll", sf.clears && sf.noHScroll, JSON.stringify(sf));
+  eq("Info holds the Sync card and the App data card, in that order, under its own header", await page.evaluate(() => { const p = document.getElementById("page-info");
+    return [...p.children].map(e => e.id || e.className).join(",") + " / " + [...p.querySelectorAll(".sign > *")].map(e => e.textContent.trim()).join(" | "); }), "sign,syncCard,dataCard / Mile Marker | Info | Sync and app data");
+  ok("…and both cards can be seen and used there", await page.evaluate(() => ["syncGist", "syncStatus", "dataExport", "dataPaste", "dataImport"].every(id => document.getElementById(id).getClientRects().length > 0)));
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-19-bar-info.png`); await noTilde(`${w} Info`);
+    ok(`${w} Info: one page, no horizontal scroll`, await page.evaluate(() => document.querySelectorAll(".page.active").length === 1 && document.documentElement.scrollWidth <= document.documentElement.clientWidth)); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  /* a toast on a list page sits above the bar */
+  await page.evaluate(() => toast("Checking the bar"));
+  await page.waitForTimeout(450);
+  ok("a toast on a list page sits above the bar", await page.evaluate(() => { const t = document.getElementById("toast").getBoundingClientRect(), n = document.querySelector("nav").getBoundingClientRect(); return t.height > 0 && t.bottom <= n.top; }));
+  /* visiting both items writes nothing */
+  await tap("nav-trips"); await tap("nav-info"); await tap("nav-trips");
+  eq("visiting Trips and Info writes nothing: the stored state and the active trip are byte-identical", await stored(), before);
+  /* an sf-move paste is made on Info and stays there */
+  await toInfo();
+  await page.locator("#dataPaste").fill(sfExport);
+  await page.locator("#dataImport").click();
+  await page.waitForFunction(() => /merged/.test(document.getElementById("dataStatus").textContent));
+  sf = await surface();
+  eq("an sf-move paste is made on Info and leaves Info showing", [sf.pages, sf.activeCount].join(" / "), "page-info / 1");
+  /* Trips → a trip → back never leaves Info showing underneath */
+  await toTrips();
+  await sfCardLoc().click();
+  await page.waitForSelector("#page-trip.active");
+  sf = await surface();
+  eq("opening a trip from the list shows the trip alone, under its own items", [sf.pages, sf.activeCount, sf.bar].join(" / "), "page-trip / 1 / Trips,Trip,Pack,Spend");
+  await tap("nav-pack"); await tap("nav-back");
+  sf = await surface();
+  eq("back from Pack lands on Trips alone", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trips / 1 / Trips,Info / nav-trips");
+  /* no trips at all: the empty Trips page still has its bar, and the restore row is on Trips */
+  await bootWith({ trips: {}, meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true } }, null);
+  await page.waitForSelector("#page-trips.active");
+  sf = await surface();
+  eq("with no trips the list still shows Trips alone under Trips and Info", [sf.pages, sf.activeCount, sf.bar].join(" / "), "page-trips / 1 / Trips,Info");
+  ok("…and the restore row is offered on Trips, not on Info", await page.evaluate(() => { const r = document.querySelector("#page-trips #restoreRow"); return !!r && !r.hidden && r.getClientRects().length > 0 && !document.querySelector("#page-info #restoreRow"); }));
+  ok("no console errors on the list bar", errors.length === 0, errors.join(" | "));
   });
 
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
@@ -2929,7 +3035,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   section("(s) footer", async () => {
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v27 · build 2026-12-12");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v28 · build 2026-12-12");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
   });
 
