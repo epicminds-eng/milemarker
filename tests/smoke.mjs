@@ -34,6 +34,9 @@ const ok = (name, cond, detail = "") => {
   else { fail++; console.log(`  FAIL ${name}${detail ? " — " + detail : ""}`); }
 };
 const eq = (name, actual, expected) => ok(name, actual === expected, `got ${JSON.stringify(actual)}, want ${JSON.stringify(expected)}`);
+/* how a throw is printed: its first line on the FAIL line, its stack indented under it, all on stdout */
+const firstLine = e => String((e && e.message) || e).split("\n")[0];
+const stackOf = e => String((e && e.stack) || "").split("\n").slice(1).map(l => "         " + l.trim()).join("\n");
 
 /* Chicago → St. Louis (overnight, Test Inn) → Kansas City; hand miles 300 + 250;
    one charge 30 kWh @ $0.37 = $11.10, 21 min, at St. Louis. */
@@ -224,8 +227,100 @@ const run = async () => {
   let dialogAction = "dismiss";
   page.on("dialog", async d => { dialogs.push(d.message()); await (dialogAction === "accept" ? d.accept() : d.dismiss()); });
 
+  /* ---- the runner (v26) ----
+     Every block that prints a heading is a section. section() only registers it; runSections() below runs them
+     all, in file order, from ONE awaited loop, so none can be left out or left un-awaited. A throw fails its own
+     section by name and the rest still run. After a throw only the viewport and the dialog answer are put back:
+     a later section that leans on what the one before left behind may fail too. */
+  const sections = [], threw = [];
+  const section = (heading, body) => { sections.push([heading, body]); };
+  process.on("unhandledRejection", e => { fail++; console.log(`  FAIL unhandled rejection — ${firstLine(e)}`); });
+  const runSections = async () => {
+    for (const [heading, body] of sections) {
+      console.log("\n" + heading);
+      try { await body(); }
+      catch (e) {
+        fail++; threw.push(heading);
+        console.log(`  FAIL ${heading} threw — ${firstLine(e)}; the rest of it did not run`);
+        const st = stackOf(e); if (st) console.log(st);
+        try { await page.setViewportSize({ width: 390, height: 844 }); } catch (e2) { /* a dead page: the next section says so itself */ }
+        dialogAction = "dismiss";
+      }
+    }
+  };
+  /* values one section sets and a later one reads: assigned where they always were */
+  let sfExport, fixture, sc, ALL_FLAGS;
+  /* helpers more than one section calls. They live here, not inside the section that first needed them, so a
+     throw in that section cannot leave them undefined for the rest. Each needs nothing but `page`. */
+  /* gate 2: no "~" anywhere a user can read it */
+  const noTilde = async label => {
+    const txt = await page.evaluate(() => document.body.innerText);
+    const i = txt.indexOf("~");
+    ok(`no "~" rendered — ${label}`, i < 0, i < 0 ? "" : JSON.stringify(txt.slice(Math.max(0, i - 40), i + 40)));
+  };
+  /* run fn in the page with the clock at noon on trip day n; Date is stubbed for the call and put back */
+  const onDay = (n, fn) => page.evaluate(({ n, src }) => {
+    const RealDate = Date, FIXED = addDays(departDate(), n - 1).getTime() + 12 * 3600000;
+    window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(FIXED); } static now() { return FIXED; } };
+    try { return (0, eval)("(" + src + ")")(); } finally { window.Date = RealDate; }
+  }, { n, src: fn.toString() });
+  const lsState = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")));
+  const bootWith = async (st, active) => {
+    await page.evaluate(({ st, active }) => {
+      localStorage.clear();
+      if (st) localStorage.setItem("mileMarker_v1", JSON.stringify(st));
+      if (active) localStorage.setItem("mileMarkerActive", active);
+    }, { st, active });
+    await page.reload();
+    await page.waitForSelector("#page-trip.active, #page-trips.active");
+  };
+  const stopCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
+    stop: c.getAttribute("data-stop"), arrivedRow: c.querySelectorAll(".check").length, wheels: c.querySelectorAll(".daterow").length,
+    rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | "),
+    order: [...c.children].filter(e => e.classList.contains("check") || e.classList.contains("rollrow"))
+      .map(e => e.classList.contains("check") ? "arrived-row" : [...e.children].map(x => x.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join("+")).join(" > ") })));
+  const storedTrip = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")).trips[T().id]);
+  /* tap a control inside one stop's card; false when it is not there (so the caller prints a FAIL by name) */
+  const tapIn = async (id, sel, text) => {
+    const hit = await page.evaluate(([id, sel, text]) => {
+      const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
+      const b = c && [...c.querySelectorAll(sel)].find(e => !text || e.textContent.trim().indexOf(text) === 0);
+      if (!b) return false;
+      b.click(); return true;
+    }, [id, sel, text || ""]);
+    await page.waitForTimeout(50);
+    return hit;
+  };
+  const setStamp = (id, hhmm) => page.evaluate(([id, hhmm]) => {
+    const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]'), ed = c && c.querySelector(".stampEd");
+    if (!ed) return false;
+    ed.querySelector("input").value = hhmm; ed.querySelector(".btn.go").click(); return true;
+  }, [id, hhmm]);
+  /* THE RULE, read from whatever trip is open. One entry per leg after the first: what the leg must read
+     ("Leave <stop left>", or "Left <stop left> <time>" once stamped) and what the card of the stop it reaches
+     actually draws apart from its own Arrived time. v25: on a finished trip (more than one stop, the last one
+     arrived; read here from the stops and the log, not from the app's own helper) a leg with no stored time
+     must draw nothing, on the start card too. */
+  const legPlacement = () => page.evaluate(() => {
+    const t = T(), stops = RT.stops, card = id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
+    const legText = c => !c ? ["(no card)"] : [...c.children].filter(e => e.classList.contains("rollrow")).flatMap(e => [...e.children])
+      .map(e => e.textContent.trim()).filter(x => !/^Arrived\b/.test(x));
+    const finished = stops.length > 1 && !!t.log.arrived[stops[stops.length - 1].id], legs = [];
+    for (let i = 2; i < stops.length; i++) {
+      const from = stops[i - 1], to = stops[i], nm = from.short || from.name, iso = t.log.rolled[to.id];
+      const want = iso ? "Left " + nm + " " + fmtTime(parseLocalISO(iso)) : (finished ? "" : "Leave " + nm);
+      const reach = card(to.id), kids = reach ? [...reach.children] : [];
+      const rowIdx = kids.findIndex(e => e.classList.contains("rollrow") && [...e.children].some(x => x.textContent.trim() === want));
+      const checkIdx = kids.findIndex(e => e.classList.contains("check"));
+      legs.push({ leg: from.id + ">" + to.id, want, got: legText(reach).join(","), above: rowIdx >= 0 && checkIdx >= 0 && rowIdx < checkIdx, stamped: !!iso });
+    }
+    const startCard = card(stops[0].id), first = stops[1] ? card(stops[1].id) : null, firstIso = stops[1] ? t.log.rolled[stops[1].id] : null;
+    return { legs, finished, startWant: firstIso ? "Rolled " + fmtTime(parseLocalISO(firstIso)) : "", start: legText(startCard).join(","), first: first ? legText(first).join(",") : "",
+      startArrived: startCard ? startCard.querySelectorAll(".check").length + [...startCard.querySelectorAll(".rollrow > *")].filter(e => /^Arrived\b/.test(e.textContent.trim())).length : -1 };
+  });
+
   /* ---- (a) fresh load: Trips empty state, no tab bar ---- */
-  console.log("\n(a) fresh load");
+  section("(a) fresh load", async () => {
   await page.goto(APP);
   await page.waitForSelector("#page-trip.active, #page-trips.active");
   /* the SF seed owns the true fresh install — (f) covers it; (a) is the no-trips screen */
@@ -240,9 +335,10 @@ const run = async () => {
   eq("no trip cards", await page.locator(".trcard").count(), 0);
   ok("no console errors on empty load", errors.length === 0, errors.join(" | "));
   await shot(page, "01-trips-empty.png");
+  });
 
   /* ---- (b) fixture trip injected, reloaded, opened ---- */
-  console.log("\n(b) fixture trip");
+  section("(b) fixture trip", async () => {
   await page.evaluate(s => {
     localStorage.setItem("mileMarker_v1", JSON.stringify(s));
     localStorage.removeItem("mileMarkerActive");
@@ -279,9 +375,10 @@ const run = async () => {
   await page.waitForSelector("#page-trip.active");
   await page.waitForTimeout(500);   /* let the tab's springIn animation settle before the screenshot */
   await shot(page, "02-trip-tab.png", { fullPage: false });
+  });
 
   /* ---- (d) reload keeps activeTripId ---- */
-  console.log("\n(d) activeTripId survives a reload");
+  section("(d) activeTripId survives a reload", async () => {
   const activeBefore = await page.evaluate(() => localStorage.getItem("mileMarkerActive"));
   eq("activeTripId persisted", activeBefore, "t-fixture");
   errors.length = 0;
@@ -290,9 +387,10 @@ const run = async () => {
   eq("still on the same trip after reload", await page.evaluate(() => localStorage.getItem("mileMarkerActive")), "t-fixture");
   eq("trip name after reload", await page.locator("#tripName").innerText(), "Fixture Run");
   ok("no console errors after reload", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (c) create a second trip through the Basics sheet ---- */
-  console.log("\n(c) second trip via the Basics sheet");
+  section("(c) second trip via the Basics sheet", async () => {
   await page.locator("#nav-back").click();
   await page.waitForSelector("#page-trips.active");
   await page.locator("#newTripBtn").click();
@@ -310,9 +408,10 @@ const run = async () => {
   ok("Live card one-line stat", /550 mi · 2 days · \$11/.test(first.replace(/\n/g, " ")), first.replace(/\n/g, " | "));
   ok("no console errors creating a trip", errors.length === 0, errors.join(" | "));
   await shot(page, "03-trips-two.png");
+  });
 
   /* ---- (e) a trip with no stops and no data still renders every tab cleanly ---- */
-  console.log("\n(e) zero-state trip (no stops, no data)");
+  section("(e) zero-state trip (no stops, no data)", async () => {
   errors.length = 0;
   await page.locator(".trcard").nth(1).click();
   await page.waitForSelector("#page-trip.active");
@@ -334,9 +433,10 @@ const run = async () => {
   await page.locator("#nav-trip").click();
   await page.waitForTimeout(500);
   await shot(page, "04-trip-zero-state.png");
+  });
 
   /* ---- (f) fresh install: the SF trip is seeded from IMPORT_SF and opened ---- */
-  console.log("\n(f) fresh install seeds the SF trip");
+  section("(f) fresh install seeds the SF trip", async () => {
   errors.length = 0;
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -471,12 +571,13 @@ const run = async () => {
   await page.waitForSelector("#page-trip.active");
   await page.waitForTimeout(500);
   await shot(page, "06-sf-trip-tab.png");
+  });
 
   /* ---- (g) paste an sf-move export through the Import UI ---- */
-  console.log("\n(g) sf-move import");
+  section("(g) sf-move import", async () => {
   errors.length = 0;
-  const sfExport = readFileSync(SF_EXPORT, "utf8");
-  const fixture = JSON.parse(sfExport);
+  sfExport = readFileSync(SF_EXPORT, "utf8");
+  fixture = JSON.parse(sfExport);
   const INJ_SWEPT = ["inj-h3", "inj-p3"];            /* planned, on a day with an actual of the same kind */
   /* actuals the sweep never touches, plus a planned pet fee on Day 4 — the Sun Lakes stop, where no pet fee was ever
      paid — which must survive because nothing real stands beside it. Since v118 closed the trip out the
@@ -691,9 +792,10 @@ const run = async () => {
   eq("the map form of a named list is read too", await page.evaluate(() => listIds({ a: true, b: false, c: 1 }).join(",")), "a,c");
   if (await page.locator("#page-trip.active").count()) { await page.locator("#nav-back").click(); await page.waitForSelector("#page-trips.active"); }
   ok("no console errors importing sf-move data", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (h) Mile Marker export → import round-trip ---- */
-  console.log("\n(h) Mile Marker export + import");
+  section("(h) Mile Marker export + import", async () => {
   errors.length = 0;
   const exported = await page.evaluate(() => exportText());
   const parsed = JSON.parse(exported);
@@ -722,9 +824,10 @@ const run = async () => {
   await page.waitForFunction(() => /not JSON/.test(document.getElementById("dataStatus").textContent));
   ok("junk paste refused", true);
   ok("no console errors on the export/import round-trip", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (i) seed refresh: a Build-2-shaped trip is brought forward, not rebuilt ---- */
-  console.log("\n(i) seed refresh retires dropped stops");
+  section("(i) seed refresh retires dropped stops", async () => {
   errors.length = 0;
   await page.evaluate(s => {
     localStorage.clear();
@@ -778,9 +881,10 @@ const run = async () => {
   const boot2 = await page.evaluate(() => JSON.stringify(state.trips["sf-2026"]));
   ok("a second boot changes no leaf", boot1 === boot2, boot1 === boot2 ? "" : "trip JSON differs after the second boot");
   ok("no console errors on the seed refresh", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (j) disp import drives the Pack groups ---- */
-  console.log("\n(j) Pack groups come from the pasted disp");
+  section("(j) Pack groups come from the pasted disp", async () => {
   errors.length = 0;
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -826,16 +930,11 @@ const run = async () => {
   eq("packed count unchanged", packed.packedCount,
     Object.keys(fixture.packed).filter(k => fixture.packed[k]).length);
   ok("no console errors on the disp import", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- screenshots: Trips, Trip and Pack at 390 and at 1194 ---- */
-  console.log("\n390 and 1194: tabs, sheets, gate 2 (no tildes) and the stat rows (port #7a)");
+  section("390 and 1194: tabs, sheets, gate 2 (no tildes) and the stat rows (port #7a)", async () => {
   await page.waitForTimeout(2800);   /* let the import toast expire so it is not in the shots */
-  /* gate 2: no "~" anywhere a user can read it */
-  const noTilde = async label => {
-    const txt = await page.evaluate(() => document.body.innerText);
-    const i = txt.indexOf("~");
-    ok(`no "~" rendered — ${label}`, i < 0, i < 0 ? "" : JSON.stringify(txt.slice(Math.max(0, i - 40), i + 40)));
-  };
   /* port #7a: every visible stat row — equal columns (±1px), nothing clipped, no ellipsis, whole dollars */
   const statRowsOk = async label => {
     const rows = await page.evaluate(() => [...document.querySelectorAll(".statrow")].filter(r => r.offsetParent).map(r => {
@@ -931,9 +1030,10 @@ const run = async () => {
   ok("no tilde in any IMPORT_CARMEL string", (await page.evaluate(() => JSON.stringify(IMPORT_CARMEL()))).indexOf("~") < 0);
   ok("no tilde in any fixture string", sfExport.indexOf("~") < 0);
   ok("no console errors at either width", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (k) retired charges ---- */
-  console.log("\n(k) a retired charge keeps its id and leaves everything else");
+  section("(k) a retired charge keeps its id and leaves everything else", async () => {
   errors.length = 0;
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -1002,9 +1102,10 @@ const run = async () => {
   eq("live == highest id − retired, with a retired row explaining the gap",
     seq2.live, seq2.high - seq2.retired);
   ok("no console errors retiring a charge", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (l) an undriven day reads dashes — built in-page, never by relying on empty fixture data ---- */
-  console.log("\n(l) undriven day");
+  section("(l) undriven day", async () => {
   errors.length = 0;
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -1040,6 +1141,7 @@ const run = async () => {
   const hm6 = await page.evaluate(() => hm(null));
   eq("an unknown duration renders as a dash", hm6, "—");
   ok("no console errors on the undriven-day check", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (m) time-zone-aware timing — port #1, sf-move a750b1a, test/trip-time.test.js at a0489f4 ----
      Every stamp is a zone-less wall clock, so a span is only right if each end is read in the zone it
@@ -1047,7 +1149,7 @@ const run = async () => {
      test's, and the expected spans come from its `naive` formula, never retyped. Run under a foreign
      TZ (TZ=Pacific/Auckland npm test) and every number here must still hold — that is the falsifier
      for "never the phone's zone". */
-  console.log(`\n(m) time zones (device TZ ${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
+  section(`(m) time zones (device TZ ${Intl.DateTimeFormat().resolvedOptions().timeZone})`, async () => {
   errors.length = 0;
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -1134,9 +1236,10 @@ const run = async () => {
     eq("a stop with its own tz keeps it", fb.ownWhenSet, "America/Phoenix");
   }
   ok("no console errors in the time-zone block", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (n) port #6 — Minutes at each charger opens on the whole trip ---- */
-  console.log("\n(n) charger-day picker");
+  section("(n) charger-day picker", async () => {
   errors.length = 0;
   await page.evaluate(() => localStorage.clear());
   await page.reload();
@@ -1163,6 +1266,7 @@ const run = async () => {
   eq("pick Day 5 → only Day 5's sessions", mc.rows, d5Want);
   ok("Day 5 is a real subset", d5Want > 0 && d5Want < allWant, `${d5Want} of ${allWant}`);
   ok("no console errors on the charger-day picker", errors.length === 0, errors.join(" | "));
+  });
 
 
   /* ---- (o) whole-trip charging share — the "126% charging" bug ----
@@ -1171,7 +1275,7 @@ const run = async () => {
      fixture. The fix keeps a second accumulator (charger minutes on stamped days only) for the share;
      "Time at chargers" and its avg badge still read the all-days total. Every expected value here is
      read from the app's own dayStats() rows, never typed in. */
-  console.log("\n(o) whole-trip charging share");
+  section("(o) whole-trip charging share", async () => {
   errors.length = 0;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => localStorage.clear());
@@ -1274,9 +1378,10 @@ const run = async () => {
   const back = await tiles();
   eq("everything put back: the share reads as before", back.road.badge, `${wantShare}% charging`);
   ok("no console errors on the charging share", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (q) port #18 (sf-move 4c24b14): a finished trip projects what it spent ---- */
-  console.log("\n(q) finished-trip projection");
+  section("(q) finished-trip projection", async () => {
   errors.length = 0;
   await page.locator("#nav-spend").click();
   await page.waitForSelector("#page-spend.active");
@@ -1345,12 +1450,13 @@ const run = async () => {
   await page.waitForTimeout(200);
   await shot(page, "w390-6-projection.png");
   ok("no console errors on the projection", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (t) rest days and round trips (Build v8) ----
      Four engine rules, each with its own assertions: (1) a day that reaches no stop belongs to the stop
      being slept at; (2) that day drives nothing; (3) inside a multi-night stay the calendar names the
      day; (4) a stop that revisits an earlier one auto-arrives only in its turn. */
-  console.log("\n(t) rest days and round trips");
+  section("(t) rest days and round trips", async () => {
   errors.length = 0;
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(({ rest, fx }) => {
@@ -1360,12 +1466,6 @@ const run = async () => {
   }, { rest: REST, fx: FIXTURE });
   await page.reload();
   await page.waitForSelector("#page-trip.active");
-  /* run fn in the page with the clock at noon on trip day n; Date is stubbed for the call and put back */
-  const onDay = (n, fn) => page.evaluate(({ n, src }) => {
-    const RealDate = Date, FIXED = addDays(departDate(), n - 1).getTime() + 12 * 3600000;
-    window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(FIXED); } static now() { return FIXED; } };
-    try { return (0, eval)("(" + src + ")")(); } finally { window.Date = RealDate; }
-  }, { n, src: fn.toString() });
 
   /* rules 1 and 2: nothing stamped, clock on day 1 */
   const rdy = await onDay(1, () => {
@@ -1467,20 +1567,11 @@ const run = async () => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on rest days and round trips", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (u) the Carmel seed (Build v9): create on a fresh install, adopt the phone-made trip, once ---- */
-  console.log("\n(u) Carmel seed");
+  section("(u) Carmel seed", async () => {
   errors.length = 0;
-  const lsState = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")));
-  const bootWith = async (st, active) => {
-    await page.evaluate(({ st, active }) => {
-      localStorage.clear();
-      if (st) localStorage.setItem("mileMarker_v1", JSON.stringify(st));
-      if (active) localStorage.setItem("mileMarkerActive", active);
-    }, { st, active });
-    await page.reload();
-    await page.waitForSelector("#page-trip.active, #page-trips.active");
-  };
   const phoneTrip = (over) => ({ id: "tphone1", name: " Carmel ", status: "planning", departDate: "2026-11-28", endDate: "",
     vehicle: { id: "v-my", type: "ev", name: "Model Y", kwhPerMi: 0.27, epaWhMi: 270 }, types: [], stops: [], waypts: [], charges: [], expenses: [],
     spend: { entries: [{ id: "e-hand", amount: 12.5, cat: "food", note: "Coffee", day: 1, stopId: null, ts: 1, planned: false, billsLater: false }], dismissed: {} },
@@ -1608,6 +1699,7 @@ const run = async () => {
   eq("a stamped Carmel trip is not adopted either", cSt.trips.tstamp.stops.length + " " + cSt.trips.tstamp.seed, "0 undefined");
   eq("…so carmel-2026 is created beside them, and nothing becomes active", Object.keys(cSt.trips).sort().join(",") + " " + (await page.evaluate(() => localStorage.getItem("mileMarkerActive"))), "carmel-2026,tstamp,tstops null");
   ok("no console errors on the Carmel seed", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (v) the first leg rolls from the start card; every later leg sits on the card of the stop it REACHES (v21) ----
      Board ruling, Dec 11 2026: v10 ("Rolling on the stop you leave") is reversed for every leg after the first,
@@ -1616,55 +1708,11 @@ const run = async () => {
      stop the leg REACHES, so nothing stored moves. Placement is read from the DOM by stop id, the expected
      wording is built from the open trip's own stops and stamps, and every tap goes through tapIn(), which
      reports a missing control as a FAIL instead of timing out. */
-  console.log("\n(v) Rolling starts the trip, Left sits on the stop reached");
+  section("(v) Rolling starts the trip, Left sits on the stop reached", async () => {
   errors.length = 0;
   await bootWith(null, null);
   await page.evaluate(() => { openTrip("carmel-2026"); const t = T(); t.log = { arrived: {}, arrivedAt: {}, rolled: { carmel: "2026-11-28T12:57" } }; save(state); refreshStatus(); renderTripStops(); });
-  const stopCards = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
-    stop: c.getAttribute("data-stop"), arrivedRow: c.querySelectorAll(".check").length, wheels: c.querySelectorAll(".daterow").length,
-    rows: c.querySelectorAll(".rollrow").length, stamps: [...c.querySelectorAll(".rollrow > *")].map(e => e.textContent.trim()).join(" | "),
-    order: [...c.children].filter(e => e.classList.contains("check") || e.classList.contains("rollrow"))
-      .map(e => e.classList.contains("check") ? "arrived-row" : [...e.children].map(x => x.textContent.trim().replace(/ \d+:\d\d [AP]M$/, " <time>")).join("+")).join(" > ") })));
   const rolledLog = () => page.evaluate(() => JSON.stringify(T().log.rolled, Object.keys(T().log.rolled).sort()));
-  const storedTrip = () => page.evaluate(() => JSON.parse(localStorage.getItem("mileMarker_v1")).trips[T().id]);
-  /* tap a control inside one stop's card; false when it is not there (so the caller prints a FAIL by name) */
-  const tapIn = async (id, sel, text) => {
-    const hit = await page.evaluate(([id, sel, text]) => {
-      const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
-      const b = c && [...c.querySelectorAll(sel)].find(e => !text || e.textContent.trim().indexOf(text) === 0);
-      if (!b) return false;
-      b.click(); return true;
-    }, [id, sel, text || ""]);
-    await page.waitForTimeout(50);
-    return hit;
-  };
-  const setStamp = (id, hhmm) => page.evaluate(([id, hhmm]) => {
-    const c = document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]'), ed = c && c.querySelector(".stampEd");
-    if (!ed) return false;
-    ed.querySelector("input").value = hhmm; ed.querySelector(".btn.go").click(); return true;
-  }, [id, hhmm]);
-  /* THE RULE, read from whatever trip is open. One entry per leg after the first: what the leg must read
-     ("Leave <stop left>", or "Left <stop left> <time>" once stamped) and what the card of the stop it reaches
-     actually draws apart from its own Arrived time. v25: on a finished trip (more than one stop, the last one
-     arrived; read here from the stops and the log, not from the app's own helper) a leg with no stored time
-     must draw nothing, on the start card too. */
-  const legPlacement = () => page.evaluate(() => {
-    const t = T(), stops = RT.stops, card = id => document.querySelector('#page-trip .tripstop[data-stop="' + id + '"]');
-    const legText = c => !c ? ["(no card)"] : [...c.children].filter(e => e.classList.contains("rollrow")).flatMap(e => [...e.children])
-      .map(e => e.textContent.trim()).filter(x => !/^Arrived\b/.test(x));
-    const finished = stops.length > 1 && !!t.log.arrived[stops[stops.length - 1].id], legs = [];
-    for (let i = 2; i < stops.length; i++) {
-      const from = stops[i - 1], to = stops[i], nm = from.short || from.name, iso = t.log.rolled[to.id];
-      const want = iso ? "Left " + nm + " " + fmtTime(parseLocalISO(iso)) : (finished ? "" : "Leave " + nm);
-      const reach = card(to.id), kids = reach ? [...reach.children] : [];
-      const rowIdx = kids.findIndex(e => e.classList.contains("rollrow") && [...e.children].some(x => x.textContent.trim() === want));
-      const checkIdx = kids.findIndex(e => e.classList.contains("check"));
-      legs.push({ leg: from.id + ">" + to.id, want, got: legText(reach).join(","), above: rowIdx >= 0 && checkIdx >= 0 && rowIdx < checkIdx, stamped: !!iso });
-    }
-    const startCard = card(stops[0].id), first = stops[1] ? card(stops[1].id) : null, firstIso = stops[1] ? t.log.rolled[stops[1].id] : null;
-    return { legs, finished, startWant: firstIso ? "Rolled " + fmtTime(parseLocalISO(firstIso)) : "", start: legText(startCard).join(","), first: first ? legText(first).join(",") : "",
-      startArrived: startCard ? startCard.querySelectorAll(".check").length + [...startCard.querySelectorAll(".rollrow > *")].filter(e => /^Arrived\b/.test(e.textContent.trim())).length : -1 };
-  });
   const checkLegs = async label => {
     const p = await legPlacement();
     ok(`${label}: there is a leg after the first to check`, p.legs.length > 0, "the open trip has fewer than three stops, so nothing was examined");
@@ -1678,7 +1726,7 @@ const run = async () => {
     else ok(`${label}: the start card carries Rolling or Rolled only: no Leave, no Left, no Arrived`, /^(Rolling|Rolled \d+:\d\d [AP]M)$/.test(p.start) && p.startArrived === 0, p.start + " / Arrived parts: " + p.startArrived);
     return p;
   };
-  let sc = await stopCards();
+  sc = await stopCards();
   eq("start card (of home, carmel, home-return): the first leg's stamp reads Rolled 12:57 PM here, with Wheels up and no Arrived row",
     [sc.map(c => c.stop).join(","), sc[0].stamps, sc[0].wheels, sc[0].arrivedRow].join(" / "), "home,carmel,home-return / Rolled 12:57 PM / 1 / 0");
   eq("Carmel card: its Arrived row, and nothing about the drive home", sc[1].order, "arrived-row");
@@ -1795,6 +1843,7 @@ const run = async () => {
   ok("open both trips, reload, open both again: the stored Carmel and sf-2026 trips are byte-identical", storedOpened.length > 2 && (await bothTrips()) === storedOpened);
   ok("…and their stamps are the bytes the fresh install wrote, before any card was drawn", logsFresh.length > 2 && (await bothLogs()) === logsFresh);
   ok("no console errors on the stamp rows", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (ae) a finished trip draws only the stamps it has (v25) ----
      Board ruling, Dec 11 2026: on a finished trip a leg with no stored time draws no row, on the start card
@@ -1802,7 +1851,7 @@ const run = async () => {
      "Finished" is more than one stop with the last one arrived, read from the stops and the log, never from
      the stored status. A trip that is not finished draws what it drew before. Each fixture check below fails
      by name when its fixture stops proving anything. */
-  console.log("\n(ae) a finished trip draws only the stamps it has");
+  section("(ae) a finished trip draws only the stamps it has", async () => {
   errors.length = 0;
   const legControls = () => page.evaluate(() => [...document.querySelectorAll("#page-trip .tripstop")].map(c => ({
     stop: c.getAttribute("data-stop"),
@@ -1909,9 +1958,10 @@ const run = async () => {
   await page.waitForTimeout(200);
   ok("opening both seeded trips writes no stamp: rolled, arrived and arrivedAt are byte-identical before and after", stampsFresh.length > 20 && (await stampsStored()) === stampsFresh, stampsFresh.length + " bytes before");
   ok("no console errors on a finished trip's cards", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
-  console.log("\n(w) Carmel road line and road miles");
+  section("(w) Carmel road line and road miles", async () => {
   errors.length = 0;
   /* the trip as v9/v10 left it on the phone: adopted (own id, seed marker), 120-mile estimates, no route, a rolled stamp */
   const preV11 = over => page.evaluate(over => {
@@ -1980,12 +2030,13 @@ const run = async () => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel road line", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (x) the trip map opens fitted to the route (v12) ----
      HOME is a scale + translate on the zoom layer: every stop and route point inside the visible box
      with room for pins and labels. Reset returns to it. proj(), the route model and the stored trip
      are not involved. */
-  console.log("\n(x) trip map opens fitted to the route");
+  section("(x) trip map opens fitted to the route", async () => {
   errors.length = 0;
   await bootWith(null, null);
   /* the visible box in map units, and how the route sits in it */
@@ -2104,11 +2155,12 @@ const run = async () => {
   });
   eq("a trip with no stops, or one stop, keeps the whole-map view", few, "1,0,0 true false | 1,0,0 true false");
   ok("no console errors on the fitted map", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (y) Carmel charging sessions (v13): one line per session in CARMEL_CHARGES, delivered to a trip already seeded ---- */
-  console.log("\n(y) Carmel charging sessions");
+  section("(y) Carmel charging sessions", async () => {
   errors.length = 0;
-  const ALL_FLAGS = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true, carmelHomeLegV1: true };
+  ALL_FLAGS = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true, carmelHomeLegV1: true };
   /* the trip as v12 left it on the phone: adopted (own id, seed marker), road line, a rolled stamp, no charges */
   const v12Phone = over => page.evaluate(over => {
     const t = IMPORT_CARMEL();
@@ -2201,10 +2253,11 @@ const run = async () => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel charges", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (z) Carmel receipts (v14, v15): one line per receipt in CARMEL_EXPENSES, delivered to a trip already seeded.
      Every assertion names the receipt it is about, so the next line in the list moves none of them. ---- */
-  console.log("\n(z) Carmel receipts");
+  section("(z) Carmel receipts", async () => {
   errors.length = 0;
   const DINNER = "exp-carmel-dinner-1128", BREAKFAST = "exp-carmel-breakfast-1129", FLAHERTYS = "exp-carmel-flahertys-1129", ANTON = "exp-carmel-antonmichel-1129", SAFEWAY = "exp-carmel-safeway-1129", WAVE = "exp-carmel-wavestreet-1130";
   const hotelSpendRow = { id: "exp-carmel-hotel", amount: 768.52, cat: "hotel", note: "Carmel River Inn & Cottages · booked Orbitz", day: 1, ts: 1795824000000, planned: false, billsLater: false, auto: true, stopId: "carmel" };
@@ -2376,12 +2429,13 @@ const run = async () => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the Carmel receipts", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (aa) the v18 leave caption is gone (v21) ----
      Board ruling, Dec 11 2026: each later leg now sits on the card for the day it happened, so the
      "Leave <stop> · <date> · Day n" caption that explained the old placement was removed, and the section
      that asserted its text and dates was retired with it. What is left to prove is that it stays gone. */
-  console.log("\n(aa) no leave caption");
+  section("(aa) no leave caption", async () => {
   errors.length = 0;
   await bootWith(null, null);
   const capLeft = await page.evaluate(() => Object.keys(state.trips).map(id => { openTrip(id); return { id, caps: document.querySelectorAll(".leavecap").length, cards: document.querySelectorAll("#page-trip .tripstop").length }; }));
@@ -2391,9 +2445,10 @@ const run = async () => {
   const appSrc = readFileSync(join(ROOT, "index.html"), "utf8");
   ok("the page source carries neither the class nor the function", appSrc.length > 0 && !/leavecap|leaveCaption/i.test(appSrc));
   ok("no console errors with the caption gone", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (ab) the drive home (v20): two more sessions and the home-leg times, delivered once ---- */
-  console.log("\n(ab) Carmel drive home");
+  section("(ab) Carmel drive home", async () => {
   errors.length = 0;
   const PRE_V20 = { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true, carmelRouteV1: true };
   /* the trip as v19 left it on the phone: Gilroy only, Day 1 stamps, and a Rolled stamp already tapped for the leg home */
@@ -2483,6 +2538,7 @@ const run = async () => {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   ok("no console errors on the drive home", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (ac) the SF seed follows the Carmel rule (v22) ----
      Board ruling, Dec 11 2026: a stop with no hotel is city-level, with no detail line, no note and no
@@ -2490,7 +2546,7 @@ const run = async () => {
      the older shape back. The fixtures here carry SENTINELS, never a real value: marker strings in the
      three fields and coordinates no real place has. After every path, nothing that was planted may be
      left in storage. */
-  console.log("\n(ac) the SF seed follows the Carmel rule");
+  section("(ac) the SF seed follows the Carmel rule", async () => {
   errors.length = 0;
   const MARKS = ["SENTINEL", "12.34567", "98.76543", "123456789012"];
   /* the rule itself, on the two seeds or on every trip in storage */
@@ -2640,12 +2696,13 @@ const run = async () => {
   eq("Restore rebuilds the SF trip on the seed's revision", restored, "true");
   await cleanAfter("Restore the SF trip");
   ok("no console errors on the seed rule", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- (ad) stored pack rows read the catalogue's label (v23) ----
      Board ruling, Dec 11 2026: the catalogue reads kinds of things and no longer carries a documents group.
      A stored row whose id is in the catalogue takes the catalogue's label; a row with any other id is left
      exactly as it is, with its group and its tick. Fixtures carry markers, never a label the catalogue had. */
-  console.log("\n(ad) stored pack rows read the catalogue's label");
+  section("(ad) stored pack rows read the catalogue's label", async () => {
   errors.length = 0;
   await bootWith(null, null);
   const catRule = await page.evaluate(() => { const ids = SF_PACK_CATALOGUE.map(r => r[0]);
@@ -2708,24 +2765,27 @@ const run = async () => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => document.getElementById("nav-trip").click());
   ok("no console errors on the pack labels", errors.length === 0, errors.join(" | "));
+  });
 
   /* ---- sf-2026 is exactly what it was before Build v8 ---- */
-  console.log("\nsf-2026 pin");
+  section("sf-2026 pin", async () => {
   const sfCap = await captureSf(browser);
   const sfParts = {};
   Object.entries(JSON.parse(sfCap)).forEach(([w, o]) => Object.entries(o).forEach(([k, v]) => { sfParts[w + "." + k] = sha256(String(v)).slice(0, 12); }));
   const sfDiff = Object.keys(SF_PIN_PARTS).filter(k => SF_PIN_PARTS[k] !== sfParts[k]);
   ok("sf-2026: stored trip JSON and rendered Trip, Stats and Spend at 390 and 1194 equal the pinned capture",
     sha256(sfCap) === SF_PIN, "changed: " + (sfDiff.join(", ") || "none of the parts — the capture shape itself"));
+  });
 
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
-  console.log("\n(s) footer");
+  section("(s) footer", async () => {
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v25 · build 2026-12-12");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v26 · build 2026-12-12");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
+  });
 
   /* ---- fixture determinism: the generator's page clock is pinned, so two runs are byte-identical ---- */
-  console.log("\nfixture generator determinism");
+  section("fixture generator determinism", async () => {
   if (existsSync(SF_MOVE_SRC)) {
     const dir = mkdtempSync(join(tmpdir(), "mm-fixture-"));
     const sha = f => createHash("sha256").update(readFileSync(f)).digest("hex");
@@ -2740,8 +2800,10 @@ const run = async () => {
   } else {
     console.log(`  skip  ${SF_MOVE_SRC} is not cloned (git clone https://github.com/epicminds-eng/sf-move /tmp/sf-move && git -C /tmp/sf-move checkout a0489f4)`);
   }
+  });
 
-  await browser.close();
+  await runSections();
+  try { await browser.close(); } catch (e) { fail++; console.log(`  FAIL closing the browser threw — ${firstLine(e)}`); }
   /* Port #13: a routine run leaves the tree exactly as it found it */
   if (!SHOTS_ON) {
     const gitAfter = gitState();
@@ -2751,8 +2813,16 @@ const run = async () => {
   } else {
     ok(`SHOTS=1 wrote ${shotCount} screenshots`, shotCount > 0);
   }
-  console.log(`\n${pass} passed, ${fail} failed`);
+  if (threw.length) console.log(`\nthrew: ${threw.join(" · ")}`);
+  console.log(`${threw.length ? "" : "\n"}${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 };
 
-run().catch(e => { console.error(e); process.exit(1); });
+/* a throw in setup or in the tail: nothing can run past it, but the run still says so by name and prints its last line */
+run().catch(e => {
+  fail++;
+  console.log(`  FAIL setup or tail threw — ${firstLine(e)}`);
+  const st = stackOf(e); if (st) console.log(st);
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(1);
+});
