@@ -231,6 +231,7 @@ const run = async () => {
   let dialogAction = "dismiss";
   page.on("dialog", async d => { dialogs.push(d.message()); await (dialogAction === "accept" ? d.accept() : d.dismiss()); });
 
+  const num2 = (row, i) => +row.cells.split(" | ")[i].split(" ")[0].replace(/[^0-9.]/g, "");   /* the number in cell i of a Stats row */
   /* v28: Sync and App data live on Info. toInfo() gets there from wherever the app is; toTrips() gets back to the trip list. */
   const toInfo = async () => {
     await page.evaluate(() => { if (!document.body.classList.contains("listview")) document.getElementById("nav-back").click(); document.getElementById("nav-info").click(); });
@@ -345,7 +346,7 @@ const run = async () => {
   await page.waitForSelector("#page-trips.active");
   ok("empty state shown", await page.locator(".tripsempty").isVisible());
   ok("empty state wording", (await page.locator(".tripsempty").innerText()).includes("No trips yet"));
-  eq("the list's bar shows Trips and Info and none of a trip's items", await page.evaluate(() => [...document.querySelectorAll("nav button")].filter(b => b.getClientRects().length > 0).map(b => b.textContent.trim()).join(",")), "Trips,Info");
+  eq("the list's bar shows its own items and none of a trip's", await page.evaluate(() => [...document.querySelectorAll("nav button")].filter(b => b.getClientRects().length > 0).map(b => b.textContent.trim()).join(",")), "Trips,Stats,Info");
   ok("+ New trip button present", await page.locator("#newTripBtn").isVisible());
   eq("no trip cards", await page.locator(".trcard").count(), 0);
   ok("no console errors on empty load", errors.length === 0, errors.join(" | "));
@@ -2137,11 +2138,11 @@ const run = async () => {
   ok("no console errors on Add time", errors.length === 0, errors.join(" | "));
   });
 
-  /* ---- (ag) the list bar: Trips and Info (v28) ----
+  /* ---- (ag) the list bar (v28; Stats joined it in v29) ----
      Board ruling, Dec 12 2026: the launch level has a bottom bar with Trips and Info. Sync and App data live on
      Info; the restore link stays on Trips; inside a trip the bar shows the trip's own four items. One list page
      is shown at a time and nothing else. */
-  section("(ag) the list bar: Trips and Info", async () => {
+  section("(ag) the list bar", async () => {
   errors.length = 0;
   const shown = el => el.getClientRects().length > 0;
   const surface = () => page.evaluate(() => {
@@ -2166,7 +2167,7 @@ const run = async () => {
   /* back to the list: Trips, with the two list items */
   await tap("nav-back");
   sf = await surface();
-  eq("back from a trip lands on Trips alone, under Trips and Info, with Trips lit", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trips / 1 / Trips,Info / nav-trips");
+  eq("back from a trip lands on Trips alone, under the list's items, with Trips lit", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trips / 1 / Trips,Stats,Info / nav-trips");
   ok("…the end of the Trips page clears the bar, with no horizontal scroll", sf.clears && sf.noHScroll, JSON.stringify(sf));
   eq("the Trips page holds the trip list, the restore row and New trip, and neither card", await page.evaluate(() => ["tripsList", "restoreRow", "newTripBtn", "syncCard", "dataCard"].map(id => document.querySelector("#page-trips #" + id) ? 1 : 0).join("")), "11100");
   for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-19-bar-trips.png`); await noTilde(`${w} Trips with the bar`);
@@ -2175,7 +2176,7 @@ const run = async () => {
   /* Info */
   await tap("nav-info");
   sf = await surface();
-  eq("Info shows alone, with Info lit", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-info / 1 / Trips,Info / nav-info");
+  eq("Info shows alone, with Info lit", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-info / 1 / Trips,Stats,Info / nav-info");
   ok("…the end of the Info page clears the bar, with no horizontal scroll", sf.clears && sf.noHScroll, JSON.stringify(sf));
   eq("Info holds the Sync card and the App data card, in that order, under its own header", await page.evaluate(() => { const p = document.getElementById("page-info");
     return [...p.children].map(e => e.id || e.className).join(",") + " / " + [...p.querySelectorAll(".sign > *")].map(e => e.textContent.trim()).join(" | "); }), "sign,syncCard,dataCard / Mile Marker | Info | Sync and app data");
@@ -2205,14 +2206,101 @@ const run = async () => {
   eq("opening a trip from the list shows the trip alone, under its own items", [sf.pages, sf.activeCount, sf.bar].join(" / "), "page-trip / 1 / Trips,Trip,Pack,Spend");
   await tap("nav-pack"); await tap("nav-back");
   sf = await surface();
-  eq("back from Pack lands on Trips alone", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trips / 1 / Trips,Info / nav-trips");
+  eq("back from Pack lands on Trips alone", [sf.pages, sf.activeCount, sf.bar, sf.on].join(" / "), "page-trips / 1 / Trips,Stats,Info / nav-trips");
   /* no trips at all: the empty Trips page still has its bar, and the restore row is on Trips */
   await bootWith({ trips: {}, meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true } }, null);
   await page.waitForSelector("#page-trips.active");
   sf = await surface();
-  eq("with no trips the list still shows Trips alone under Trips and Info", [sf.pages, sf.activeCount, sf.bar].join(" / "), "page-trips / 1 / Trips,Info");
+  eq("with no trips the list still shows Trips alone under the list's items", [sf.pages, sf.activeCount, sf.bar].join(" / "), "page-trips / 1 / Trips,Stats,Info");
   ok("…and the restore row is offered on Trips, not on Info", await page.evaluate(() => { const r = document.querySelector("#page-trips #restoreRow"); return !!r && !r.hidden && r.getClientRects().length > 0 && !document.querySelector("#page-info #restoreRow"); }));
   ok("no console errors on the list bar", errors.length === 0, errors.join(" | "));
+  });
+
+  /* ---- (ah) Stats: all trips combined (v29) ----
+     Board ruling, Dec 12 2026: the list bar's third item. One row per trip and one total: miles · days · sessions ·
+     charging $, with kWh and total spend on a line under. Miles, days and total spend are the trip card's own
+     numbers; sessions, kWh and charging $ are what that trip's own Stats counts. A trip that was never opened
+     counts the same as one that was, the total adds raw figures, and looking at the page writes nothing. */
+  section("(ah) Stats: all trips combined", async () => {
+  errors.length = 0;
+  const statRows = () => page.evaluate(() => [...document.querySelectorAll("#allStats .asrow")].map(r => ({
+    id: r.getAttribute("data-trip") || "TOTAL", name: r.querySelector(".an").textContent.trim(),
+    cells: [...r.querySelectorAll(".asgrid > div")].map(d => d.querySelector("b").textContent.trim() + " " + d.querySelector("span").textContent.trim()).join(" | "),
+    under: r.querySelector(".au").textContent.trim(), taps: r.querySelectorAll("button, a").length })));
+  const cardLine = id => page.evaluate(id => document.querySelector('.trcard[data-trip="' + id + '"] .tst').textContent.trim(), id);
+  const tap = id => page.evaluate(id => document.getElementById(id).click(), id);
+  const toStats = async () => { await page.evaluate(() => { if (!document.body.classList.contains("listview")) document.getElementById("nav-back").click(); document.getElementById("nav-stats").click(); }); await page.waitForSelector("#page-stats.active"); };
+  const stored = () => page.evaluate(() => JSON.stringify([localStorage.getItem("mileMarker_v1"), localStorage.getItem("mileMarkerActive")]));
+  /* what the row must read, built from the trip card's own text and from figures handed in */
+  const want = (card, sessions, kwh, charging) => { const [mi, days, spend] = card.split(" · ");
+    return { cells: [mi.replace(/ mi$/, "") + " mi", days.replace(/ days?$/, "") + " days", sessions + " sessions", (charging > 0 ? "$" + Math.round(charging).toLocaleString() : "—") + " charging"].join(" | "),
+      under: (kwh > 0 ? Math.round(kwh).toLocaleString() : "—") + " kWh · " + spend + " total spend" }; };
+  /* a fresh install: the SF trip is open, Carmel has never been opened */
+  await bootWith(null, null);
+  await page.waitForSelector("#page-trip.active");
+  const before = await stored();
+  const rtBefore = await page.evaluate(() => JSON.stringify([activeTripId, RT.stops.map(s => s.id), RT.TOTAL]));
+  await toStats();
+  const sf0 = await page.evaluate(() => { const vis = e => e.getClientRects().length > 0; return { pages: [...document.querySelectorAll(".page.active")].filter(vis).map(p => p.id).join(","), n: document.querySelectorAll(".page.active").length,
+    bar: [...document.querySelectorAll("nav button")].filter(vis).map(b => b.textContent.trim()).join(","), on: [...document.querySelectorAll("nav button.active")].filter(vis).map(b => b.id).join(","),
+    head: [...document.querySelectorAll("#page-stats .sign > *")].map(e => e.textContent.trim()).join(" | "), text: document.getElementById("page-stats").innerText }; });
+  eq("Stats shows alone, as the middle of three list items, lit", [sf0.pages, sf0.n, sf0.bar, sf0.on].join(" / "), "page-stats / 1 / Trips,Stats,Info / nav-stats");
+  eq("its header", sf0.head, "All trips | Stats | Every trip in the app, added up.");
+  ok("the page never says lifetime", !/lifetime/i.test(sf0.text), sf0.text.slice(0, 120));
+  const fresh = await statRows();
+  eq("the total comes first, then one row per trip in the Trips list's order", fresh.map(r => r.id).join(","), "TOTAL," + (await page.evaluate(() => sortedTrips().map(t => t.id).join(","))));
+  ok("the SF trip is one of the rows", fresh.some(r => r.id === "sf-2026"), fresh.map(r => r.id).join(","));
+  ok("no row is a button or a link", fresh.length > 1 && fresh.every(r => r.taps === 0));
+  eq("looking at Stats writes nothing and leaves the open trip alone", [(await stored()) === before, (await page.evaluate(() => JSON.stringify([activeTripId, RT.stops.map(s => s.id), RT.TOTAL]))) === rtBefore].join(" "), "true true");
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(250); await shot(page, `w${w}-20-stats.png`); await noTilde(`${w} Stats`);
+    ok(`${w} Stats: one page, no horizontal scroll, every figure inside its card`, await page.evaluate(() => { const c = [...document.querySelectorAll("#allStats .ascard")];
+      return document.querySelectorAll(".page.active").length === 1 && document.documentElement.scrollWidth <= document.documentElement.clientWidth && c.length === 2 &&
+        c.every(k => [...k.querySelectorAll("b, .au, .an")].every(e => { const a = e.getBoundingClientRect(), b = k.getBoundingClientRect(); return a.left >= b.left - 0.5 && a.right <= b.right + 0.5 && e.scrollWidth <= e.clientWidth + 1; })); })); }
+  /* the total is the same four-column row as a trip's: each of its figures starts where the trip rows' figures start, at both widths */
+  for (const w of [390, 1194]) { await page.setViewportSize({ width: w, height: w === 390 ? 844 : 834 }); await page.waitForTimeout(200);
+    ok(`${w} Stats: the total's four figures line up with the trip rows' and its line under sits below them`, await page.evaluate(() => { const rows = [...document.querySelectorAll("#allStats .asrow")];
+      const xs = r => [...r.querySelectorAll(".asgrid > div")].map(d => Math.round(d.getBoundingClientRect().left)).join(",");
+      const t = rows[0], g = t.querySelector(".asgrid").getBoundingClientRect(), n = t.querySelector(".an").getBoundingClientRect(), u = t.querySelector(".au").getBoundingClientRect();
+      return rows.length > 1 && rows.every(r => r.querySelectorAll(".asgrid > div").length === 4 && xs(r) === xs(t)) && n.bottom <= g.top + 0.5 && u.top >= g.bottom - 0.5; })); }
+  await page.setViewportSize({ width: 390, height: 844 });
+  ok("the end of the Stats page clears the bar", await page.evaluate(() => { const sc = document.getElementById("scroll"); sc.scrollTop = 1e6; const r = document.getElementById("appVer").getBoundingClientRect().bottom <= document.querySelector("nav").getBoundingClientRect().top + 0.5; sc.scrollTop = 0; return r; }));
+  /* each row against the trip card and against that trip's own Stats, once the trip is opened */
+  await toTrips();
+  const tripIds = fresh.filter(r => r.id !== "TOTAL").map(r => r.id), cardsBefore = {}, own = {};
+  for (const id of tripIds) cardsBefore[id] = await cardLine(id);
+  for (const id of tripIds) {
+    await page.evaluate(id => openTrip(id), id); await page.waitForTimeout(250);
+    own[id] = await page.evaluate(() => { const r = realCharges(); return { n: r.length, kwh: r.reduce((a, c) => a + (+c.kwh || 0), 0), cost: r.reduce((a, c) => a + (+c.cost || 0), 0), statsCost: tripStats().cost }; });
+    await toTrips();
+  }
+  ok("fixture: the two seeded trips have real charging sessions to count", tripIds.length >= 2 && tripIds.every(id => own[id].n > 0 && own[id].cost > 0), JSON.stringify(own));
+  for (const id of tripIds) {
+    const row = fresh.find(r => r.id === id), w = want(cardsBefore[id], own[id].n, own[id].kwh, own[id].cost);
+    eq(`${id}: the row read before the trip was opened shows the trip card's miles, days and spend, and the sessions and charging $ its own Stats counts`, row.cells + " // " + row.under, w.cells + " // " + w.under);
+    ok(`${id}: …and that charging figure is its own Stats' charging spend`, Math.abs(own[id].cost - own[id].statsCost) < 0.005, JSON.stringify(own[id]));
+  }
+  await toStats();
+  const opened = await statRows();
+  eq("opening the trips changes no figure on Stats", JSON.stringify(opened), JSON.stringify(fresh));
+  /* the total adds raw figures, then formats; planned and zero-kWh charges are not sessions */
+  const mk = (id, name, charges) => ({ ...FIXTURE, id, name, status: "planning", charges, log: { arrived: {}, arrivedAt: {}, rolled: {} } });
+  const chg = (id, o) => ({ id, name: "St. Louis, MO", addr: "St. Louis, MO", lat: 38.627, lng: -90.1994, date: "2026-09-07", time: "12:30", kwh: 0.4, rate: 1, cost: 0.4, min: 5, stopId: "s-stl", ...o });
+  const two = seed();
+  two.trips = { "t-a": mk("t-a", "Alpha Run", [chg("a1", {}), chg("a2", { planned: true, kwh: 50, cost: 20 }), chg("a3", { kwh: 0, cost: 9 })]), "t-b": mk("t-b", "Bravo Run", [chg("b1", {})]) };
+  await bootWith(two, null);
+  await page.waitForSelector("#page-trips.active");
+  await toStats();
+  const rr = await statRows(), ra = rr.find(r => r.id === "t-a"), rb = rr.find(r => r.id === "t-b"), rt = rr.find(r => r.id === "TOTAL");
+  eq("a planned charge and a charge with no kWh are not sessions and add nothing to charging $ or kWh", [ra.cells.split(" | ")[2], ra.cells.split(" | ")[3], ra.under.split(" · ")[0]].join(" / "), "1 sessions / $0 charging / 0 kWh");
+  eq("two rows of $0.40 each read $0 and $0, and the total reads $1: raw figures are added, then formatted", [ra.cells.split(" | ")[3], rb.cells.split(" | ")[3], rt.cells.split(" | ")[3], rt.under.split(" · ")[0]].join(" / "), "$0 charging / $0 charging / $1 charging / 1 kWh");
+  eq("the total's miles, days and sessions are the rows' added up", rt.cells.split(" | ").slice(0, 3).join(" | "), [(num2(ra, 0) + num2(rb, 0)).toLocaleString() + " mi", (num2(ra, 1) + num2(rb, 1)) + " days", (num2(ra, 2) + num2(rb, 2)) + " sessions"].join(" | "));
+  eq("the total row is named All trips", rt.name, "All trips");
+  /* no trips */
+  await bootWith({ trips: {}, meta: { touched: {}, stamped: true, sfSeededV1: true, carmelSeededV1: true } }, null);
+  await page.waitForSelector("#page-trips.active");
+  await toStats();
+  eq("with no trips Stats says so and draws no total", await page.evaluate(() => document.getElementById("allStats").innerText.trim() + " / " + document.querySelectorAll("#allStats .asrow, #allStats .ascard").length), "No trips to add up yet. / 0");
+  ok("no console errors on Stats", errors.length === 0, errors.join(" | "));
   });
 
   /* ---- (w) the Carmel road line (v11): in the seed for a fresh install, patched once onto a trip seeded earlier ---- */
@@ -3035,7 +3123,7 @@ const run = async () => {
   /* ---- (s) footer rule (port #9): version + build date, no hash ---- */
   section("(s) footer", async () => {
   const footer = await page.evaluate(() => document.getElementById("appVer").innerText);
-  eq("#appVer reads the build's version and date", footer, "Mile Marker v28 · build 2026-12-12");
+  eq("#appVer reads the build's version and date", footer, "Mile Marker v29 · build 2026-12-12");
   ok("…and nothing else: no third segment, no hash", /^Mile Marker v\d+ · build \d{4}-\d{2}-\d{2}$/.test(footer), footer);
   });
 

@@ -438,6 +438,20 @@
   .schip.planning{background:#E8F0FF;color:#2F6BFF;}
   .tripsempty{border:1.5px dashed var(--sep);border-radius:var(--r);padding:var(--s6) var(--s4);text-align:center;color:var(--secondary);font-size:15px;}
   .newtrip{display:block;width:100%;margin-top:var(--s3);font-family:inherit;font-size:16px;font-weight:600;padding:var(--s3) var(--s4);border:0;border-radius:var(--r2);background:var(--blue);color:#fff;cursor:pointer;}
+  /* ---------- Stats: all trips combined (v29). A ledger, not tiles; every rule scoped under .allstats ---------- */
+  .allstats{display:grid;gap:var(--s3);}
+  .allstats .ascard{background:var(--cell);border-radius:var(--r);padding:var(--s4);box-shadow:0 1px 2px rgba(0,0,0,.05);}
+  .allstats .asrow{padding:var(--s4) 0;border-top:1px solid var(--sep);}
+  .allstats .asrow:first-child{padding-top:0;border-top:0;}
+  .allstats .asrow:last-child{padding-bottom:0;}
+  .allstats .an{font-size:15px;font-weight:700;margin-bottom:var(--s2);}
+  .allstats .asgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--s2);}
+  .allstats .asgrid>div{min-width:0;}
+  .allstats .asgrid b{display:block;font-size:17px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;}
+  .allstats .asgrid span{display:block;font-size:11px;color:var(--secondary);text-transform:uppercase;letter-spacing:.05em;margin-top:var(--s1);}
+  .allstats .au{font-size:13px;color:var(--secondary);margin-top:var(--s2);font-variant-numeric:tabular-nums;}
+  .allstats .asall .an{font-size:12px;color:var(--secondary);text-transform:uppercase;letter-spacing:.04em;}
+  .allstats .asall .asgrid b{font-size:20px;font-weight:800;}
   /* new-trip Basics sheet — extends .modal */
   .sheet .frm{display:flex;flex-direction:column;gap:var(--s3);}
   .sheet label{display:flex;flex-direction:column;gap:var(--s1);font-size:13px;font-weight:600;color:var(--secondary);}
@@ -466,6 +480,16 @@
     <div class="trips" id="tripsList"></div>
     <p class="restore" id="restoreRow" hidden><a href="#" id="restoreSF">Restore the SF trip</a></p>
     <button class="newtrip" id="newTripBtn" type="button">+ New trip</button>
+  </div>
+
+  <!-- ================= STATS (a list page: every trip, added up) ================= -->
+  <div class="page" id="page-stats">
+    <div class="sign">
+      <div class="route">All trips</div>
+      <h1>Stats</h1>
+      <div class="sub">Every trip in the app, added up.</div>
+    </div>
+    <div class="allstats" id="allStats"></div>
   </div>
 
   <!-- ================= INFO (a list page, beside Trips) ================= -->
@@ -626,7 +650,7 @@
     </div>
   </div>
 
-  <div class="appver" id="appVer">Mile Marker v28 · build 2026-12-12</div>
+  <div class="appver" id="appVer">Mile Marker v29 · build 2026-12-12</div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 </div>
@@ -634,6 +658,7 @@
 
 <nav>
   <button id="nav-trips" class="list-item active" type="button"><svg viewBox="0 0 24 24"><path d="M5 4h11l3.5 4.5L16 13H5z"/><path d="M12 13v8"/><path d="M9 21h6"/></svg>Trips</button>
+  <button id="nav-stats" class="list-item" type="button"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 16v-4M12 16V6M17 16V9"/></svg>Stats</button>
   <button id="nav-info" class="list-item" type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6v.01"/></svg>Info</button>
   <button id="nav-back" class="back trip-item" type="button"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Trips</button>
   <button id="nav-trip" class="trip-item active" type="button"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Trip</button>
@@ -2948,6 +2973,31 @@
       wrap.appendChild(b);
     });
   }
+  /* ---------- STATS: all trips combined (v29) ----------
+     One trip's six figures, read from the trip itself and never from the active-trip model, so a trip that was
+     never opened counts the same as one that was. Miles, days and total spend are the trip card's own numbers;
+     sessions, kWh and charging $ are the trip's live charges that are not planned and have kWh, the rule each
+     trip's own Stats uses. */
+  function tripFigures(t){
+    var x=tripSummary(t),f={mi:x.mi,days:x.days,spent:x.spent,sessions:0,kwh:0,charging:0};
+    liveCharges(t).forEach(function(c){if(!c.planned&&c.kwh>0){f.sessions++;f.kwh+=+c.kwh||0;f.charging+=+c.cost||0;}});
+    return f;
+  }
+  function renderAllStats(){
+    var wrap=$("allStats");if(!wrap)return;wrap.innerHTML="";
+    var list=sortedTrips();
+    if(!list.length){wrap.appendChild(el("div","tripsempty","No trips to add up yet."));return;}
+    var KEYS=["mi","days","spent","sessions","kwh","charging"],tot={};KEYS.forEach(function(k){tot[k]=0;});
+    var rows=list.map(function(t){var f=tripFigures(t);KEYS.forEach(function(k){tot[k]+=f[k];});return{t:t,f:f};});   /* the total adds raw figures, then formats */
+    function cell(v,l){return "<div><b>"+v+"</b><span>"+l+"</span></div>";}
+    function row(name,f,id){
+      return '<div class="asrow'+(id?'" data-trip="'+esc(id):' asall')+'"><div class="an">'+esc(name)+'</div><div class="asgrid">'+
+        cell(f.mi?num(f.mi):"—","mi")+cell(f.days?String(f.days):"—","days")+cell(String(f.sessions),"sessions")+cell(f.charging>0?money(f.charging):"—","charging")+
+        '</div><div class="au">'+(f.kwh>0?num(f.kwh):"—")+" kWh · "+(f.spent?money(f.spent):"$—")+" total spend</div></div>";
+    }
+    wrap.appendChild(el("div","ascard",row("All trips",tot,null)));
+    wrap.appendChild(el("div","ascard",rows.map(function(r){return row(r.t.name,r.f,r.t.id);}).join("")));
+  }
   /* New trip → Basics only (name + dates; the vehicle default and the Stops/Review sheets land in Build 4) */
   function openBasics(){
     var v=vehicleOf(null);
@@ -3174,7 +3224,7 @@
 
   /* ---------- screens + tabs ---------- */
   var pages=["trip","pack","spend"];
-  var listPages=["trips","info"];   /* the top-level pages the list bar switches between; a new one is added here and nowhere else */
+  var listPages=["trips","stats","info"];   /* the top-level pages the list bar switches between; a new one is added here and nowhere else */
   var scrollEl=$("scroll"),scrollPos={},curPage="trip";
   function activate(p){
     pages.forEach(function(q){
@@ -3196,6 +3246,7 @@
     });
     curPage=name;
     if(name==="trips"){renderTrips();refreshRestore();}
+    if(name==="stats")renderAllStats();
     scrollEl.scrollTop=scrollPos[name]||0;
   }
   function showTrips(){showList("trips");}
